@@ -64,7 +64,7 @@ namespace WindBot
                     Program.ServerMode = true;
                     registered = true;
                 }
-                Program.RunAsServer(port);
+                Server.Run(port);
                 _lastError = null;
                 return 0;
             }
@@ -176,7 +176,7 @@ namespace WindBot
         {
             if (_initialized)
                 return;
-            Config.Load(new string[0]);
+            Config.Init();
             Program.Rand = Random.Shared;
             DecksManager.Init();
             _initialized = true;

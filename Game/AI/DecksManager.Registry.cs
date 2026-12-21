@@ -20,12 +20,12 @@ namespace WindBot.Game.AI
             RegisterDeck("Rank V", new DeckInstance("谜之剑士LV4-R5", "AI_Rank5", (ai, duel) => new Rank5Executor(ai, duel), "Normal", "swordsman.zh-CN"));
             RegisterDeck("Zexal Weapons", new DeckInstance("谜之剑士LV4-异热同心武器", "AI_ZexalWeapons", (ai, duel) => new ZexalWeaponsExecutor(ai, duel), "Normal", "swordsman.zh-CN"));
             RegisterDeck("HeroBeat1103", new DeckInstance("谜之剑士LV4-1103英雄", "AI_HeroBeat1103", (ai, duel) => new HeroBeat1103Executor(ai, duel), "Normal", "swordsman.zh-CN"));
-            RegisterDeck("Blackwing", new DeckInstance("谜之剑士LV4-黑羽", "AI_Blackwing", (ai, duel) => new BlackwingExecutor(ai, duel), "NotFinished", "default"));
-            RegisterDeck("CyberDragon", new DeckInstance("谜之剑士LV4-电子龙", "AI_CyberDragon", (ai, duel) => new CyberDragonExecutor(ai, duel), "NotFinished", "default"));
-            RegisterDeck("Evilswarm", new DeckInstance("谜之剑士LV4-入魔", "AI_Evilswarm", (ai, duel) => new EvilswarmExecutor(ai, duel), "NotFinished", "default"));
-            RegisterDeck("Graydle", new DeckInstance("谜之剑士LV4-灰篮", "AI_Graydle", (ai, duel) => new GraydleExecutor(ai, duel), "NotFinished", "default"));
-            RegisterDeck("MathMech", new DeckInstance("谜之剑士LV4-斩机", "AI_Mathmech", (ai, duel) => new MathmechExecutor(ai, duel), "Normal", "default"));
-            RegisterDeck("Nekroz", new DeckInstance("谜之剑士LV4-影灵衣", "AI_Nekroz", (ai, duel) => new NekrozExecutor(ai, duel), "NotFinished", "default"));
+            RegisterDeck("Blackwing", new DeckInstance("比特机灵-旋风黑羽", "AI_Blackwing", (ai, duel) => new BlackwingExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("CyberDragon", new DeckInstance("比特机灵-电子龙", "AI_CyberDragon", (ai, duel) => new CyberDragonExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("Evilswarm", new DeckInstance("比特机灵-入魔", "AI_Evilswarm", (ai, duel) => new EvilswarmExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("Graydle", new DeckInstance("比特机灵-灰篮", "AI_Graydle", (ai, duel) => new GraydleExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("MathMech", new DeckInstance("比特机灵-斩机", "AI_Mathmech", (ai, duel) => new MathmechExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("Nekroz", new DeckInstance("比特机灵-影灵衣", "AI_Nekroz", (ai, duel) => new NekrozExecutor(ai, duel), "Normal", "bitron.zh-CN"));
             RegisterDeck("Albaz", new DeckInstance("谜之剑士LV4-烙印", "AI_Albaz", (ai, duel) => new AlbazExecutor(ai, duel), "Normal", "ecclesia.zh-CN"));
 
             /* 琪露诺 */
@@ -69,16 +69,16 @@ namespace WindBot.Game.AI
             RegisterDeck("Horus", new DeckInstance("永远之魂-荷鲁斯", "AI_Horus", (ai, duel) => new HorusExecutor(ai, duel), "Easy", "soul.zh-CN"));
             RegisterDeck("Chaos408", new DeckInstance("永远之魂-408混沌", "AI_Chaos408", (ai, duel) => new Chaos408Executor(ai, duel), "Normal", "soul.zh-CN"));
             RegisterDeck("Monarch506", new DeckInstance("永远之魂-506风帝", "AI_Monarch506", (ai, duel) => new Monarch506Executor(ai, duel), "Normal", "soul.zh-CN"));
-            RegisterDeck("Gravekeeper", new DeckInstance("永远之魂-守墓", "AI_Gravekeeper", (ai, duel) => new GravekeeperExecutor(ai, duel), "NotFinished", "default"));
+            RegisterDeck("Gravekeeper", new DeckInstance("比特机灵-守墓", "AI_Gravekeeper", (ai, duel) => new GravekeeperExecutor(ai, duel), "Normal", "bitron.zh-CN"));
 
             /* 比特机灵 */
             RegisterDeck("PureWinds", new DeckInstance("比特机灵-微风", "AI_PureWinds", (ai, duel) => new PureWindsExecutor(ai, duel), "Normal", "zh-CN"));
 
             /* 试作型机器人1732 */
-            RegisterDeck("ST1732", new DeckInstance("试作型机器人1732", "AI_ST1732", (ai, duel) => new ST1732Executor(ai, duel), "Normal", "zh-CN"));
+            RegisterDeck("ST1732", new DeckInstance("比特机灵-ST1732", "AI_ST1732", (ai, duel) => new ST1732Executor(ai, duel), "Normal", "bitron.zh-CN"));
 
             /* 奇異果 / 奇魔果 / MAX龍果 / 幻煌果 */
-            RegisterDeck("LightswornShaddoldinosour", new DeckInstance("奇異果-光道影依恐龙", "AI_LightswornShaddoldinosour", (ai, duel) => new LightswornShaddoldinosour(ai, duel), "Normal", "kiwi.zh-TW"));
+            RegisterDeck("LightswornShaddoldinosour", new DeckInstance("奇異果-光道影依恐龙", "AI_LightswornShaddoldinosour", (ai, duel) => new LightswornShaddoldinosourExecutor(ai, duel), "Normal", "kiwi.zh-TW"));
             RegisterDeck("Lightsworn", new DeckInstance("奇異果-光道", "AI_Lightsworn", (ai, duel) => new LightswornExecutor(ai, duel), "Normal", "copy.zh-CN"));
             RegisterDeck("DarkMagician", new DeckInstance("奇魔果-黑魔术师", "AI_DarkMagician", (ai, duel) => new DarkMagicianExecutor(ai, duel), "Normal", "kiwi.zh-TW"));
             RegisterDeck("BlueEyesMaxDragon", new DeckInstance("MAX龍果-青眼混沌极龙", "AI_BlueEyesMaxDragon", (ai, duel) => new BlueEyesMaxDragonExecutor(ai, duel), "Normal", "kiwi.zh-TW"));
@@ -121,7 +121,14 @@ namespace WindBot.Game.AI
             /* Additional master bots */
             RegisterDeck("Test", new DeckInstance("测试机器人", "AI_Test", (ai, duel) => new DoEverythingExecutor(ai, duel), "Test", "default"));
             RegisterDeck("OldSchool", new DeckInstance("怀旧卡组", "AI_OldSchool", (ai, duel) => new OldSchoolExecutor(ai, duel), "Easy", "default"));
-            RegisterDeck("Voiceless", new DeckInstance("肃声", "AI_Voiceless", (ai, duel) => new VoicelessExecutor(ai, duel), "NotFinished", "default"));
+            RegisterDeck("Voiceless", new DeckInstance("比特机灵-肃声", "AI_Voiceless", (ai, duel) => new VoicelessExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("Agents1103", new DeckInstance("比特机灵-1103代行天使", "AI_Agents1103", (ai, duel) => new Agents1103Executor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("ChaosAgents", new DeckInstance("比特机灵-混沌代行天使", "AI_ChaosAgents", (ai, duel) => new ChaosAgentsExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("DebrisPlant", new DeckInstance("比特机灵-星骸植物", "AI_DebrisPlant", (ai, duel) => new DebrisPlantExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("RabbitBeat", new DeckInstance("比特机灵-救援兔", "AI_RabbitBeat", (ai, duel) => new RabbitBeatExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("SixSamurai506", new DeckInstance("永远之魂-506六武众", "AI_SixSamurai506", (ai, duel) => new SixSamurai506Executor(ai, duel), "Normal", "soul.zh-CN"));
+            RegisterDeck("TGGadget", new DeckInstance("比特机灵-科技属齿轮", "AI_TGGadget", (ai, duel) => new TGGadgetExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("TourGuideRabbit", new DeckInstance("比特机灵-导游兔", "AI_TourGuideRabbit", (ai, duel) => new TourGuideRabbitExecutor(ai, duel), "Normal", "bitron.zh-CN"));
         }
     }
 }

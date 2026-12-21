@@ -1,8 +1,6 @@
 ﻿using System;
 using System.IO;
 using System.Threading;
-using System.Net;
-using System.Web;
 using System.Diagnostics;
 using WindBot.Game;
 using WindBot.Game.AI;
@@ -19,20 +17,11 @@ namespace WindBot
         {
             Logger.WriteLine("WindBot starting...");
 
-            Config.Load(args);
-
-            string databasePath = Config.GetString("CardDataPath", "cards.json");
-
-            InitDatas(databasePath);
-
-            ServerMode = Config.GetBool("ServerMode", false);
-
+            Config.Init(args);
+            InitDatas(Config.CardDataPath);
+            ServerMode = Config.ServerMode;
             if (ServerMode)
-            {
-                // Run in server mode, provide a http interface to create bot.
-                int serverPort = Config.GetInt("ServerPort", 2399);
-                RunAsServer(serverPort);
-            }
+                Server.Run(Config.ServerPort);
             else
             {
                 // Join the host specified on the command line.
@@ -42,7 +31,7 @@ namespace WindBot
                     Logger.WriteLine("No input found, trying to connect to localhost YGOPro host.");
                     Logger.WriteLine("If it fails, the program will quit silently.");
                 }
-                RunFromArgs();
+                RunBot(new WindBotInfo());
             }
         }
 
@@ -54,105 +43,7 @@ namespace WindBot
                 NamedCardsManager.InitJson(File.ReadAllBytes(databasePath));
         }
 
-        private static void RunFromArgs()
-        {
-            WindBotInfo Info = new WindBotInfo();
-            Info.Name = Config.GetString("Name", Info.Name);
-            Info.Deck = Config.GetString("Deck", Info.Deck);
-            Info.DeckFile = Config.GetString("DeckFile", Info.DeckFile);
-            Info.Dialog = Config.GetString("Dialog", Info.Dialog);
-            Info.Host = Config.GetString("Host", Info.Host);
-            Info.Port = Config.GetInt("Port", Info.Port);
-            Info.HostInfo = Config.GetString("HostInfo", Info.HostInfo);
-            Info.Version = Config.GetInt("Version", Info.Version);
-            Info.Hand = Config.GetInt("Hand", Info.Hand);
-            Info.Debug = Config.GetBool("Debug", Info.Debug);
-            Info.Chat = Config.GetBool("Chat", Info.Chat);
-            Run(Info);
-        }
-
-        internal static void RunAsServer(int ServerPort)
-        {
-            using (HttpListener MainServer = new HttpListener())
-            {
-                MainServer.AuthenticationSchemes = AuthenticationSchemes.Anonymous;
-                MainServer.Prefixes.Add("http://+:" + ServerPort + "/");
-                MainServer.Start();
-                Logger.WriteLine("WindBot server start successed.");
-                Logger.WriteLine("HTTP GET http://127.0.0.1:" + ServerPort + "/?name=WindBot&host=127.0.0.1&port=7911 to call the bot.");
-                while (true)
-                {
-                    try
-                    {
-                    HttpListenerContext ctx = MainServer.GetContext();
-                    var queryParams = HttpUtility.ParseQueryString(ctx.Request.Url.Query);
-
-                    WindBotInfo Info = new WindBotInfo();
-                    Info.Name = queryParams.Get("name");
-                    Info.Deck = queryParams.Get("deck");
-                    Info.Host = queryParams.Get("host");
-                    string port = queryParams.Get("port");
-                    if (port != null)
-                        Info.Port = Int32.Parse(port);
-                    string deckfile = queryParams.Get("deckfile"); // Obsoleted
-                    string dialog = queryParams.Get("dialog");
-                    if (dialog != null)
-                        Info.Dialog = dialog;
-                    string version = queryParams.Get("version");
-                    if (version != null)
-                        Info.Version = Int16.Parse(version);
-                    string password = queryParams.Get("password");
-                    if (password != null)
-                        Info.HostInfo = password;
-                    string hand = queryParams.Get("hand");
-                    if (hand != null)
-                        Info.Hand = Int32.Parse(hand);
-                    string debug = queryParams.Get("debug");
-                    if (debug != null)
-                        Info.Debug= bool.Parse(debug);
-                    string chat = queryParams.Get("chat");
-                    if (chat != null)
-                        Info.Chat = bool.Parse(chat);
-
-                    if (Info.Host == null || port == null || deckfile != null)
-                    {
-                        ctx.Response.StatusCode = 400;
-                        ctx.Response.Close();
-                    }
-                    else if (Info.Deck != null && !DecksManager.HasDeck(Info.Deck))
-                    {
-                        ctx.Response.StatusCode = 404;
-                        ctx.Response.Close();
-                    }
-                    else
-                    {
-                        ctx.Response.StatusCode = 200;
-                        try
-                        {
-                            Thread workThread = new Thread(new ParameterizedThreadStart(Run));
-                            workThread.Start(Info);
-                        }
-                        catch (Exception ex)
-                        {
-                            if (Debugger.IsAttached)
-                                throw;
-                            Logger.WriteErrorLine("Start Thread Error", ex);
-                            ctx.Response.StatusCode = 500;
-                        }
-                        ctx.Response.Close();
-                    }
-                    }
-                    catch (Exception ex)
-                    {
-                        if (Debugger.IsAttached)
-                            throw;
-                        Logger.WriteErrorLine("Parse Http Request Error", ex);
-                    }
-                }
-            }
-        }
-
-        private static void Run(object o)
+        internal static void Run(object o)
         {
             WindBotExports.RunServerBot((WindBotInfo)o);
         }

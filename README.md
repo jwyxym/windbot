@@ -29,7 +29,7 @@ Contributor guidance for creating and modifying deck AIs is available in `AGENTS
 - `Hand`: For testing your deck, forces the bot's rock-paper-scissors choice: `1` for Scissors, `2` for Rock, or `3` for Paper. The default behavior is random for most deck AIs.
 - `Chat`: Set to `False` to disable bot chat. The default is `True`.
 - `Debug`: Set to `True` to print detailed card-movement logs. The default is `False`.
-- `Config`: Loads additional options from a configuration file. Command-line options take precedence.
+- `Config`: Overrides the default WindBot.user.conf file. Command-line options take precedence over this file, followed by application settings and built-in defaults.
 - `CardDataPath`: Path to the UTF-8 JSON array serialized from `Vec<ygopro_cdb_reader::Card>`. Default: `cards.json`. The native library accepts the same data directly from memory.
 - `ServerMode` and `ServerPort`: Enable the HTTP server mode and set its port. The default port is `2399`.
 
@@ -51,10 +51,10 @@ http://127.0.0.1:2399/?name=%E2%91%A8&deck=Blue-Eyes&host=127.0.0.1&port=7911&di
 
 Query parameter names are lowercase. Supported parameters are `name`, `deck`, `host`, `port`, `dialog`, `version`, `password`, `hand`, `debug`, and `chat`. The `host` and `port` parameters are required. If `name` is omitted, uses the selected bot's Chinese name. `deckfile` is not supported.
 
-The HTTP listener binds to all interfaces. On Windows, run with sufficient privileges or reserve the URL for the selected port (using `2399` here):
+The HTTP listener defaults to 127.0.0.1. Set ServerAddress in the application configuration to change it. GET /runbot accepts the same parameters as /. GET /bots and /bots.json return bots.json from the application directory or the built-in Normal deck list. On Windows, run with sufficient privileges or reserve the URL for the selected port (using `2399` here):
 
 ```text
-netsh http add urlacl url=http://+:2399/ user=Everyone
+netsh http add urlacl url=http://127.0.0.1:2399/ user=Everyone
 ```
 
 ## Known issue
