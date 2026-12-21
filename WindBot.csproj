@@ -1,15 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <OutputType>Library</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>WindBot</RootNamespace>
     <AssemblyName>WindBot</AssemblyName>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Company>IceYGO</Company>
+    <Description>A C# bot for YGOPro.</Description>
+    <Copyright>Copyright © IceYGO 2015-2025</Copyright>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
-    <OutputType Condition="'$(NativeLib)' != ''">Library</OutputType>
     <PublishAot Condition="'$(NativeLib)' != ''">true</PublishAot>
     <InvariantGlobalization Condition="'$(NativeLib)' != ''">true</InvariantGlobalization>
   </PropertyGroup>
@@ -22,11 +24,10 @@
     <PublishAotUsingRuntimePack>true</PublishAotUsingRuntimePack>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="BotWrapper/**/*.cs;ThirdParty/**/*.cs;artifacts/**/*.cs;target/**/*.cs;rust/**/target/**/*.cs;bin/**/*.cs;obj/**/*.cs" />
+    <Compile Include="*.cs;Game/**/*.cs;YGOSharp.Network/**/*.cs;YGOSharp.OCGWrapper/**/*.cs;YGOSharp.OCGWrapper.Enums/**/*.cs" />
     <EmbeddedResource Include="WindBot.ico" LogicalName="WindBot.ico" />
     <EmbeddedResource Include="Decks/*.ydk" LogicalName="WindBot.Decks.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Dialogs/*.json" LogicalName="WindBot.Dialogs.%(Filename)%(Extension)" WithCulture="false" />
-    <None Update="App.config" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('linux-bionic-'))">
     <LinkerArg Include="-Wl,--undefined-version" />

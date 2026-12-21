@@ -16,7 +16,7 @@ namespace WindBot
         private const string JsonContentType = "application/json; charset=utf-8";
         private const int RequestConcurrency = 8;
         private static readonly TimeSpan _sendTimeout = TimeSpan.FromSeconds(30);
-        private static readonly Lazy<byte[]> _defaultBotsJson = new Lazy<byte[]>(GetDefaultBotsJSON);
+        private static readonly Lazy<byte[]> _botsJson = new Lazy<byte[]>(GetBotsJson);
 
         [JsonSourceGenerationOptions(IncludeFields = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
         [JsonSerializable(typeof(BotList))]
@@ -83,7 +83,7 @@ namespace WindBot
 
         public static void Run(int port)
         {
-            string prefix = "http://" + Config.ServerAddress + ":" + port + "/";
+            string prefix = "http://127.0.0.1:" + port + "/";
             using (HttpListener listener = new HttpListener())
             {
                 listener.Prefixes.Add(prefix);
@@ -174,15 +174,7 @@ namespace WindBot
                     {
                         case "/bots":
                         case "/bots.json":
-                            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bots.json");
-                            try
-                            {
-                                return new StreamResponse(new MemoryStream(File.ReadAllBytes(path), false), JsonContentType);
-                            }
-                            catch (FileNotFoundException)
-                            {
-                                return new StreamResponse(new MemoryStream(_defaultBotsJson.Value, false), JsonContentType);
-                            }
+                            return new StreamResponse(new MemoryStream(_botsJson.Value, false), JsonContentType);
                         case "/favicon.ico":
                             Stream icon = typeof(Server).Assembly.GetManifestResourceStream("WindBot.ico");
                             if (icon == null)
@@ -196,7 +188,7 @@ namespace WindBot
             }
         }
 
-        private static byte[] GetDefaultBotsJSON()
+        private static byte[] GetBotsJson()
         {
             var list = new BotList();
             foreach (string[] deck in DecksManager.GetDecks())
@@ -205,9 +197,9 @@ namespace WindBot
                     continue;
                 list.Windbots.Add(new BotEntry
                 {
-                    Name = Config.Name ?? deck[0],
+                    Name = deck[0],
                     Deck = deck[1],
-                    Dialog = Config.Dialog ?? deck[3]
+                    Dialog = deck[3]
                 });
             }
             return JsonSerializer.SerializeToUtf8Bytes(list, ServerJsonContext.Default.BotList);
@@ -278,7 +270,7 @@ namespace WindBot
             if (info.Deck != null && !DecksManager.HasDeck(info.Deck))
                 return new ApiResponse(HttpStatusCode.NotFound, "Deck not found.");
 
-            new Thread(Program.Run).Start(info);
+            new Thread(() => WindBotExports.RunServerBot(info)).Start();
             return new ApiResponse(HttpStatusCode.OK, "Bot started.");
         }
     }

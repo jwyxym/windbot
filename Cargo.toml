@@ -18,8 +18,7 @@ include = [
 	"/rust/windbot/examples/**",
 	"/WindBot.csproj",
 	"/*.cs",
-	"/App.config",
-	"/Properties/**",
+	"/WindBot.ico",
 	"/Game/**",
 	"/YGOSharp.Network/**",
 	"/YGOSharp.OCGWrapper/**",
@@ -48,6 +47,6 @@ ygopro_cdb_reader = "0.1.7"
 tokio = { version = "1", features = ["full"], optional = true }
 
 [features]
-default = ["link-native"]
+default = ["link-native", "cli"]
 link-native = []
-cli = ["dep:tokio"]
+cli = ["link-native", "dep:tokio"]

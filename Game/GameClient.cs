@@ -24,6 +24,7 @@ namespace WindBot.Game
         internal bool ExternalDialog { get; private set; }
         public int Hand;
         public bool Debug;
+        public bool UsePreErrataEffects { get; private set; }
         public bool _chat;
         private string _serverHost;
         private int _serverPort;
@@ -43,6 +44,7 @@ namespace WindBot.Game
             ExternalDialog = Info.Dialog != null;
             Hand = Info.Hand;
             Debug = Info.Debug;
+            UsePreErrataEffects = Info.UsePreErrataEffects;
             _chat = Info.Chat;
             _serverHost = Info.Host;
             _serverPort = Info.Port;

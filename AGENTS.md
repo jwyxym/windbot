@@ -3,24 +3,19 @@
 ## 项目定位
 
 - WindBot 是面向 YGOPro/YGOSharp/SRVPro 协议的 C# 决斗机器人，本质上是一个自动操作的 YGOPro 客户端。
-- 主程序基于 .NET Framework 4.8，解决方案支持 Any CPU 和 x86，当前默认平台与 CI 主验证平台为 Any CPU；项目是旧式非 SDK `.csproj`，不要默认使用仅适用于现代 .NET/SDK 项目的工具和 API。
+- Cargo 管理 Rust 命令行程序 `winbot` 和库 `windbot_rs`。`rust/windbot/build.rs` 通过 SDK 风格的 `WindBot.csproj` 将 C# 引擎编译为 .NET 10 NativeAOT 静态库。
 - 机器人只能使用服务器发给当前客户端的信息。对方手牌、牌组、盖卡等未公开信息通常只有数量或 `Id == 0` 的占位对象，不能读取、推断或硬编码其真实内容。
 - 服务器在要求客户端响应时已经给出了合法操作候选。牌组 AI 的职责主要是判断“现在是否值得这样做”以及“选哪个目标”，而不是复述发动条件。
 
 ## 解决方案与运行链路
 
-解决方案包含两个项目：
-
-- `WindBot.csproj`：控制台主程序，包含网络协议、客户端状态和全部决斗 AI；输出 `WindBot.exe`。
-- `BotWrapper/BotWrapper.csproj`：供 YGOPro 人机模式调用的轻量启动器，整理启动参数并启动 `WindBot.exe`；输出 `Bot.exe`。
-
 主程序的调用链如下：
 
-1. `Program.cs` 读取命令行或配置文件，初始化牌组注册表和 `cards.cdb`，然后以单实例模式或 HTTP server 模式启动机器人。
+1. `rust/windbot/src/main.rs` 解析命令行并读取 `cards.cdb`，通过 `src/lib.rs` 的 `load_cards`、`run` 或 `serve` 调用 `WindBotExports.cs`。第三方宿主可直接调用 Rust 库。
 2. `Game/GameClient.cs` 建立连接、进入房间并把收到的数据包交给 `GameBehavior`。
 3. `Game/GameBehavior.cs` 按 `StocMessage`/`GameMessage` 解包，更新 `Duel`、`ClientField`、`ClientCard` 等客户端可见状态，并在需要响应时调用 `GameAI`。
 4. `Game/GameAI.cs` 整理服务端给出的合法候选，按优先级查询当前牌组的 `Executor` 并返回决策；`GameBehavior` 负责验证、编码并把响应发回服务器。
-5. `Game/AI/DecksManager.cs` 通过反射发现带 `[Deck]` 的执行器，并为每局实例化对应牌组 AI。
+5. `Game/AI/DecksManager.cs` 使用 `DecksManager.Registry.cs` 中手动注册的工厂为每局实例化对应牌组 AI。
 6. `Game/AI/Executor.cs` 定义公共回调和有序的 `CardExecutor` 列表；各牌组通常继承 `DefaultExecutor`。
 
 server 模式会为每个有效的 `/runbot` HTTP 请求创建独立线程和独立的 `GameClient`/`Duel`/`Executor`。不要把单局可变状态放进静态字段，也不要让不同机器人实例共享未同步的牌组状态。
@@ -35,7 +30,7 @@ server 模式会为每个有效的 `/runbot` HTTP 请求创建独立线程和独
 - `YGOSharp.OCGWrapper/`、`YGOSharp.OCGWrapper.Enums/`：卡片数据库模型和协议/规则枚举。
 - `Decks/`：运行时 `.ydk` 牌组文件。
 - `Dialogs/`：运行时 JSON 对话资源。
-- `BotWrapper/`：外部 bot 启动包装器及其配置。
+- `rust/windbot/`：Cargo 构建脚本、命令行入口、库接口和示例。
 
 层次边界应保持清晰：
 
@@ -111,14 +106,14 @@ server 模式会为每个有效的 `/runbot` HTTP 请求创建独立线程和独
 2. 添加唯一的 `[Deck("外部名称", "AI_牌组文件名", "级别")]`。外部名称用于 `Deck=...`；文件名对应 `Decks/<文件名>.ydk`，不带扩展名。
 3. 在 `Decks/` 添加匹配的 `.ydk`。
 4. 从高到低注册 `AddExecutor`，并实现必要的目标、素材、选项、位置等回调。
-5. `BotWrapper/bot.conf`、`Dialogs/` 等素材一般人工编写，新增牌组时不要自行编写，而是提醒用户修改。
+5. 同步更新 `Game/AI/DecksManager.Registry.cs` 中的注册项。`Dialogs/` 素材一般人工编写，新增牌组时不要自行编写，而是提醒用户修改。
 
 注意：
 
-- `[Deck]` 名称重复会在 `DecksManager.Init()` 初始化字典时失败。
+- 注册表中的名称重复会在 `DecksManager.Init()` 初始化字典时失败。
 - 未指定牌组时，随机选择只接受 `Level == "Normal"` 的执行器；`Easy`、`NotFinished`、`Test` 不会进入普通随机池。
 - `Game/AI/Decks/*.cs`、`Game/AI/Enums/*.cs`、`Decks/*.ydk` 和 `Dialogs/*.json` 已由项目文件通配包含。
-- 旧式项目不会自动包含其他目录中的新 `.cs` 文件；在核心目录新增源码时必须同步检查 `WindBot.csproj` 的 `<Compile Include=...>`。
+- 新增顶层源码目录时同步核对 `WindBot.csproj`、`Cargo.toml` 和 `rust/windbot/build.rs` 中的源码范围。
 - 卡片静态数据来自运行时 `cards.cdb`。不要仅为某张卡复制数据库字段到代码；卡号常量和确有必要的策略分类除外。
 
 修改已有牌组时，先阅读它的构造函数注册顺序、相关覆盖回调和邻近的同类牌组实现。尽量做局部修改，避免顺手重排整个执行器列表或大范围统一旧代码风格。
@@ -133,17 +128,11 @@ server 模式会为每个有效的 `/runbot` HTTP 请求创建独立线程和独
 
 ## 构建与验证
 
-- CI 在 Windows 上使用 MSBuild 构建 `WindBot.sln` 的 Release 配置，未显式指定平台时使用项目默认的 Any CPU；Mono CI 也显式构建 Release Any CPU。本地对应命令为：
-
-  ```powershell
-  msbuild WindBot.sln /t:Build /p:Configuration=Release
-  ```
-
-- 这是旧式 .NET Framework 解决方案，优先使用 Visual Studio/MSBuild；不要把 `dotnet build` 当作默认验证方式。
+- Cargo 统一构建可执行文件和第三方库。编译检查使用 `cargo check`，默认会触发 NativeAOT 编译。仅检查 Rust 源码可使用 `cargo check --no-default-features --all-targets`。
 - 仓库目前没有自动化测试项目。不要声称“测试通过”来代替实际构建或对局验证。
 - 文档、对话或单纯 `.ydk` 修改通常无需编译。修改 C# 时按影响范围决定是否构建。
-- 协议、状态同步、选择队列和公共 AI 修改应至少做 Debug Any CPU 构建。
-- 运行 `WindBot.exe` 需要可访问的 `cards.cdb`；项目输出还依赖随仓库提供的 SQLite 组件以及复制到输出目录的 `Decks`/`Dialogs` 资源。
+- 协议、状态同步、选择队列和公共 AI 修改应在允许验证时使用 `cargo check`。
+- `winbot` 默认读取 `cards.cdb`，牌组、对话和图标已嵌入静态库。
 - 调试行为问题时可使用 `Debug=True` 查看移动日志，并记录触发消息、当前阶段、连锁、候选列表及最终命中的执行器。
 - 游戏王随机性大，单局对战的抽卡顺序、先手后手都会显著影响结果。因此少于 100 场对局的统计数据不应直接作为策略调整的依据，只能分析其中的趋势和潜在问题。单方面用相同起手和先后手重测因对方随机起手的手坑干扰往往也无法得到有效结论。
 
@@ -151,7 +140,7 @@ server 模式会为每个有效的 `/runbot` HTTP 请求创建独立线程和独
 
 - 保持与现有代码一致的 C# 风格：4 空格缩进、Allman 大括号、清晰的显式控制流；不要为无关文件做批量格式化。
 - 代码文件的目标格式是 UTF-8 和 CRLF，但仓库中的历史文件尚未完全统一。新文件使用 UTF-8、CRLF，建议无 BOM；已有 BOM 不做无关调整。
-- 避免引入 .NET Framework 4.8 或当前编译方式不支持的 API/语法。
+- 避免引入不兼容 .NET 10 NativeAOT 的 API。
 - 为兼容项目支持的旧版 Mono 构建链，使用 C# 7 及以上语法时遵循以下限制：
   - 已确认可用：对已经声明的变量或其他可赋值位置进行简单解构赋值，包括用 `(left, right) = (right, left);` 交换两个值。此用法不得把元组作为值保存、传递或返回。
   - 已确认不可用：在类型声明、泛型参数、参数或返回值中使用元组类型及命名元组，例如 `Dictionary<(int zone, ClientCard[] cards), int>`；创建并保存元组值、访问命名元组元素，以及使用 `var (left, right) = value;` 等解构声明。

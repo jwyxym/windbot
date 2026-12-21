@@ -104,7 +104,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/artifacts/cargo
           WINDBOT_NATIVE_DIR: ${{ github.workspace }}/artifacts/native/${{ matrix.rid }}
           RUSTFLAGS: ${{ startsWith(matrix.rid, 'win-') && '-C target-feature=+crt-static' || '' }}
-        run: cargo build --release --target ${{ matrix.rust-target }} --bin winbot --features cli
+        run: cargo build --release --target ${{ matrix.rust-target }} --bin winbot
       - name: Package platform executable
         shell: bash
         run: |
@@ -144,7 +144,7 @@ jobs:
               apk add --no-cache rust cargo clang lld build-base linux-headers zlib-dev
               export CARGO_TARGET_DIR=/workspace/artifacts/cargo
               cargo check --target ${{ matrix.rust-target }} --all-targets
-              cargo build --release --target ${{ matrix.rust-target }} --bin winbot --example list --features cli
+              cargo build --release --target ${{ matrix.rust-target }} --bin winbot --example list
               ./artifacts/cargo/${{ matrix.rust-target }}/release/examples/list
               set -- artifacts/cargo/${{ matrix.rust-target }}/debug/build/windbot-rs-*/out/native-built
               test "$#" -eq 1 && test -d "$1"

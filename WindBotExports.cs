@@ -176,7 +176,6 @@ namespace WindBot
         {
             if (_initialized)
                 return;
-            Config.Init();
             Program.Rand = Random.Shared;
             DecksManager.Init();
             _initialized = true;

@@ -67,6 +67,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 			"HAND" => "Hand",
 			"DEBUG" => "Debug",
 			"CHAT" => "Chat",
+			"USEPREERRATAEFFECTS" => "UsePreErrataEffects",
 			"CONFIG" => {
 				return Err(IoError::new(
 					ErrorKind::InvalidInput,
@@ -84,7 +85,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 				};
 				Value::from(number)
 			}
-			"Debug" | "Chat" => {
+			"Debug" | "Chat" | "UsePreErrataEffects" => {
 				let enabled: bool = if value.eq_ignore_ascii_case("true") {
 					true
 				} else if value.eq_ignore_ascii_case("false") {

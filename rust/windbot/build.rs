@@ -204,12 +204,12 @@ fn build_from_source(package: &Path, output: &Path, rid: &str, host: &str) -> Re
 		let entry: fs::DirEntry = entry?;
 		let path: PathBuf = entry.path();
 		let extension: &str = path.extension().and_then(|value: &OsStr| value.to_str()).unwrap_or("");
-		if path.is_file() && matches!(extension, "cs" | "csproj" | "config") {
+		if path.is_file() && matches!(extension, "cs" | "csproj" | "ico") {
 			println!("cargo:rerun-if-changed={}", path.display());
 			inputs.push(path);
 		}
 	}
-	for directory in ["Game", "YGOSharp.Network", "YGOSharp.OCGWrapper", "YGOSharp.OCGWrapper.Enums", "Properties", "Decks", "Dialogs"] {
+	for directory in ["Game", "YGOSharp.Network", "YGOSharp.OCGWrapper", "YGOSharp.OCGWrapper.Enums", "Decks", "Dialogs"] {
 		println!("cargo:rerun-if-changed={}", package.join(directory).display());
 		collect_input_files(&package.join(directory), &mut inputs)?;
 	}

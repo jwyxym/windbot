@@ -687,7 +687,7 @@ namespace WindBot.Game.AI
                 if (hint == HintMsg.Discard)
                 {
                     // 旧效果可反复发动，每次只弃一张。SelectSubGroup 已选的牌仍在手中，但不再是候选，因此要先截取再过滤。
-                    int limit = Config.UsePreErrataEffects ? 1 : GetBrionacTargets(chain).Count();
+                    int limit = AI.Game.UsePreErrataEffects ? 1 : GetBrionacTargets(chain).Count();
                     List<ClientCard> costs = GetBrionacCosts().Take(limit).Where(cards.Contains).Take(max).ToList();
                     return costs.Count >= min ? costs : null;
                 }

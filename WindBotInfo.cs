@@ -2,16 +2,17 @@
 {
     public class WindBotInfo
     {
-        public string Name { get; set; } = Config.Name;
-        public string Deck { get; set; } = Config.Deck;
-        public string DeckFile { get; set; } = Config.DeckFile;
-        public string Dialog { get; set; } = Config.Dialog;
-        public string Host { get; set; } = Config.Host;
-        public int Port { get; set; } = Config.Port;
-        public string HostInfo { get; set; } = Config.HostInfo;
-        public int Version { get; set; } = Config.Version;
-        public int Hand { get; set; } = Config.Hand;
-        public bool Debug { get; set; } = Config.Debug;
-        public bool Chat { get; set; } = Config.Chat;
+        public string Name { get; set; }
+        public string Deck { get; set; }
+        public string DeckFile { get; set; }
+        public string Dialog { get; set; }
+        public string Host { get; set; } = "127.0.0.1";
+        public int Port { get; set; } = 7911;
+        public string HostInfo { get; set; } = "";
+        public int Version { get; set; } = 0x1362;
+        public int Hand { get; set; }
+        public bool Debug { get; set; }
+        public bool Chat { get; set; } = true;
+        public bool UsePreErrataEffects { get; set; }
     }
 }
