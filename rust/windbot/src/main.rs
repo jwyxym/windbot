@@ -108,6 +108,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 	let json: String = serde_json::to_string(&options)?;
 	let cards: Vec<Card> = path(database_path).await?;
 	load_cards(&cards)?;
+	drop(cards);
 	if server_mode {
 		serve(server_port)?;
 	} else {

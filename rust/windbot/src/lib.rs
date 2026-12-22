@@ -2,6 +2,7 @@
 //! build.rs selects a .NET RID using Cargo's target triple; prebuilt overrides are optional.
 
 use std::{
+	borrow::Borrow,
 	error::Error,
 	ffi::{CStr, c_char, c_void},
 	fmt,
@@ -9,10 +10,67 @@ use std::{
 pub use ygopro_cdb_reader::Card;
 
 mod ffi {
-	use super::{c_char, c_void};
+	use super::{Card, c_char, c_void};
+
+	#[repr(C)]
+	pub struct Text {
+		data: *const u8,
+		len: usize,
+	}
+
+	impl Text {
+		pub fn borrow(value: &str) -> Self {
+			Self { data: value.as_ptr(), len: value.len() }
+		}
+	}
+
+	#[repr(C)]
+	pub struct CardRecord {
+		name: Text,
+		desc: Text,
+		hint: *const Text,
+		setcode: *const u16,
+		code: u32,
+		alias: u32,
+		card_type: u32,
+		level: u32,
+		attribute: u32,
+		race: u32,
+		attack: i32,
+		defense: i32,
+		lscale: u32,
+		rscale: u32,
+		link_marker: u32,
+		category: u32,
+		ot: u8,
+	}
+
+	impl CardRecord {
+		pub fn borrow(card: &Card, hints: &[Text; 16]) -> Self {
+			Self {
+				name: Text::borrow(&card.name),
+				desc: Text::borrow(&card.desc),
+				hint: hints.as_ptr(),
+				setcode: card.setcode.as_ptr(),
+				code: card.code,
+				alias: card.alias,
+				card_type: card.card_type,
+				level: card.level,
+				attribute: card.attribute,
+				race: card.race,
+				attack: card.attack,
+				defense: card.defense,
+				lscale: card.lscale,
+				rscale: card.rscale,
+				link_marker: card.link_marker,
+				category: card.category,
+				ot: card.ot,
+			}
+		}
+	}
 
 	unsafe extern "C" {
-		pub fn windbot_load_cards(json: *const u8, length: usize) -> i32;
+		pub fn windbot_load_cards(cards: *const CardRecord, count: usize, stride: usize) -> i32;
 		pub fn windbot_run(json: *const u8, length: usize) -> i32;
 		pub fn windbot_serve(port: i32) -> i32;
 		pub fn windbot_list() -> *mut c_char;
@@ -32,12 +90,21 @@ impl fmt::Display for WindBotError {
 
 impl Error for WindBotError {}
 
-/// Serializes the supplied cards to JSON and replaces the global card database.
+/// Accepts vectors or slices of Card or &Card. Borrow a vector to keep it after loading.
+/// The native database copies the data before this function returns.
 /// Call before starting bots. Replacement fails while any bot is running.
-pub fn load_cards(cards: &Vec<Card>) -> Result<(), WindBotError> {
-	let json: Vec<u8> = serde_json::to_vec(cards)
-		.map_err(|error: serde_json::Error| WindBotError(error.to_string()))?;
-	let status: i32 = unsafe { ffi::windbot_load_cards(json.as_ptr(), json.len()) };
+pub fn load_cards<T: Borrow<Card>>(cards: impl AsRef<[T]>) -> Result<(), WindBotError> {
+	let cards: &[T] = cards.as_ref();
+	let hints: Vec<[ffi::Text; 16]> = cards.iter()
+		.map(|card: &T| T::borrow(card).hint.each_ref().map(|text: &String| ffi::Text::borrow(text)))
+		.collect();
+	let records: Vec<ffi::CardRecord> = cards.iter().zip(&hints)
+		.map(|(card, hint): (&T, &[ffi::Text; 16])| ffi::CardRecord::borrow(T::borrow(card), hint))
+		.collect();
+	// SAFETY: cards, hints and records remain alive and immutable until the synchronous copy ends.
+	let status: i32 = unsafe {
+		ffi::windbot_load_cards(records.as_ptr(), records.len(), size_of::<ffi::CardRecord>())
+	};
 	check_status(status)
 }
 

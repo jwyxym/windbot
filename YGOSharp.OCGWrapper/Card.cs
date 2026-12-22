@@ -67,15 +67,15 @@ namespace YGOSharp.OCGWrapper
             return (HasType(CardType.Fusion) || HasType(CardType.Synchro) || HasType(CardType.Xyz) || HasType(CardType.Link));
         }
 
-        internal Card(CardRecord record)
+        internal unsafe Card(CardRecord record)
         {
             Id = (int)record.Code;
             Ot = record.Ot;
             Alias = (int)record.Alias;
-            Setcodes = Array.AsReadOnly((ushort[])record.Setcode.Clone());
+            Setcodes = Array.AsReadOnly(new ReadOnlySpan<ushort>(record.Setcode, 16).ToArray());
             ulong packedSetcode = 0;
             for (int i = 0; i < 4; ++i)
-                packedSetcode |= (ulong)record.Setcode[i] << (16 * i);
+                packedSetcode |= (ulong)Setcodes[i] << (16 * i);
             Setcode = unchecked((long)packedSetcode);
             Type = unchecked((int)record.CardType);
             Level = (int)record.Level;

@@ -23,9 +23,8 @@ namespace WindBot
         [ThreadStatic]
         private static string _lastError;
 
-        // Accepts serde_json::to_vec(&Vec<ygopro_cdb_reader::Card>).
         [UnmanagedCallersOnly(EntryPoint = "windbot_load_cards", CallConvs = new[] { typeof(CallConvCdecl) })]
-        public static int LoadCards(IntPtr json, UIntPtr length)
+        public static int LoadCards(IntPtr cards, UIntPtr count, UIntPtr stride)
         {
             try
             {
@@ -34,7 +33,7 @@ namespace WindBot
                     if (_runningBots != 0 || _serverRunning)
                         throw new InvalidOperationException("Cannot replace card data while bots are running.");
                     EnsureRuntime();
-                    NamedCardsManager.InitJson(CopyInput(json, length));
+                    NamedCardsManager.Init(cards, count, stride);
                 }
                 _lastError = null;
                 return 0;

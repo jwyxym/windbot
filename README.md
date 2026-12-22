@@ -30,7 +30,7 @@ windbot-rs = { path = "../windbot", default-features = false, features = ["link-
 This selects the library without the CLI feature. See the platform linker requirements below, especially the Windows static CRT and Linux module retention flags.
 
 - `windbot_rs::list_bots()` returns JSON rows containing the display name, AI identifier, deck resource, dialog resource and level.
-- `windbot_rs::load_cards(&cards)` accepts a `Vec<windbot_rs::Card>` by reference. Load cards before starting bots or the server.
+- `windbot_rs::load_cards` accepts vectors or slices of `Card` or `&Card`. Use `load_cards(&cards)` to keep the vector or `load_cards(cards)` to move it. Load cards before starting bots or the server. The native engine copies the borrowed records during this call, so the caller can release the input immediately. The native `windbot_load_cards` ABI now takes a record pointer, count and stride. Rebuild older NativeAOT libraries before use because the previous JSON ABI used the same symbol.
 - `windbot_rs::run(Some(r#"{"Deck":"Blue-Eyes"}"#))` runs one bot. Pass `None` for a random Normal deck. JSON keys match `WindBotInfo` and are case-sensitive.
 - `windbot_rs::serve(2399)` starts the HTTP server. Both `serve` and `run` block the calling thread. Card data cannot be replaced while either is active.
 

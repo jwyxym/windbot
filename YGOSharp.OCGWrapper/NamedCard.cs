@@ -12,9 +12,9 @@ namespace YGOSharp.OCGWrapper
 
         internal NamedCard(CardRecord record) : base(record)
         {
-            Name = record.Name ?? String.Empty;
-            Description = record.Description ?? String.Empty;
-            Hint = Array.AsReadOnly((string[])record.Hint.Clone());
+            Name = record.Name.Copy();
+            Description = record.Description.Copy();
+            Hint = Array.AsReadOnly(record.CopyHints());
             Category = record.Category;
         }
 
