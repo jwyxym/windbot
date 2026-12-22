@@ -25,13 +25,11 @@ namespace WindBot.Game.AI
 
         private static Dictionary<string, DeckInstance> _decks;
         private static List<KeyValuePair<string, DeckInstance>> _list;
-        private static Random _rand;
 
         public static void Init()
         {
             _decks = new Dictionary<string, DeckInstance>();
             _list = new List<KeyValuePair<string, DeckInstance>>();
-            _rand = Random.Shared;
 
             RegisterDecks();
 
@@ -56,7 +54,7 @@ namespace WindBot.Game.AI
             {
                 do
                 {
-                    infos = _list[_rand.Next(_list.Count)].Value;
+                    infos = _list[Program.Rand.Next(_list.Count)].Value;
                 }
                 while (infos.Level != "Normal");
             }

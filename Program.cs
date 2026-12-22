@@ -8,7 +8,9 @@ namespace WindBot
 {
     internal static class Program
     {
-        internal static Random Rand;
+        [ThreadStatic]
+        private static Random _seededRandom;
+        internal static Random Rand => _seededRandom ?? Random.Shared;
         internal static bool ServerMode;
 
         internal static int RunBot(WindBotInfo info)
@@ -16,6 +18,8 @@ namespace WindBot
             // All errors should be caught instead of causing the program to crash.
             try
             {
+                if (info.Seed != 0)
+                    _seededRandom = new Random(info.Seed);
                 GameClient client = new GameClient(info);
                 Logger.SetContext(client.GetLogContext);
                 client.Start();
@@ -50,6 +54,7 @@ namespace WindBot
             }
             finally
             {
+                _seededRandom = null;
                 Logger.ClearContext();
             }
         }

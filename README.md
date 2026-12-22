@@ -38,18 +38,40 @@ This selects the library without the CLI feature. See the platform linker requir
 
 - `Name`: Optional nickname override. If omitted, uses the selected bot's Chinese name from `Game/AI/DecksManager.Registry.cs`.
 - `Deck`: The built-in deck AI to use. Leave this empty to select a random deck with the `Normal` level. Deck names are defined by the executors in `Game/AI/Decks`.
-- `DeckFile`: Optional external `.ydk` override. If omitted, the selected AI uses its embedded deck, regardless of files in the working directory. `Lucky` and `Test` are custom-deck test AIs: their `AI_Test.ydk` is absent from the repository, so they require `DeckFile`.
+- `DeckFile`: Optional external `.ydk` override. Without an override, the selected AI uses its embedded deck, regardless of files in the working directory. `Lucky` and `Test` are custom-deck test AIs: their `AI_Test.ydk` is absent from the repository, so they require `DeckFile` or `DeckCode`.
+- `DeckCode` overrides `DeckFile` and the embedded deck. An invalid [DeckCode](#deckcode) fails to load without falling back to a file.
 - `Dialog`: Optional external JSON file or embedded dialog name. If omitted, uses the selected bot's embedded dialog configured in `Game/AI/DecksManager.Registry.cs`.
 - `Host`: The host name or IP address of the YGOPro server.
 - `Port`: The server port.
 - `HostInfo`: The room password.
 - `Version`: The YGOPro protocol version.
 - `Hand`: For testing your deck, forces the bot's rock-paper-scissors choice: `1` for Scissors, `2` for Rock, or `3` for Paper. The default behavior is random for most deck AIs.
+- `Seed` sets a signed 32-bit random seed for one bot. Zero uses automatic seeding. Avoid identical or opposite seeds for opposing bots because they can tie indefinitely in rock-paper-scissors.
+- `GoFirst=True` forces the bot to choose first turn when possible. The default, `False`, leaves the choice to the deck AI.
 - `Chat`: Set to `False` to disable bot chat. The default is `True`.
 - `Debug`: Set to `True` to print detailed card-movement logs. The default is `False`.
 - `CardDataPath` selects the card database. The default is `cards.cdb`.
 - `UsePreErrataEffects=True` selects pre-errata AI decisions for a single bot. The default is false.
 - `ServerMode` and `ServerPort`: Enable the HTTP server mode and set its port. The default port is `2399`.
+
+## DeckCode
+
+Use standard Base64 to encode the binary YGOPro `UpdateDeck` payload. Omit the packet length and message ID. Write every value as a little-endian 32-bit signed integer in the following order.
+
+| Field | Values |
+| --- | --- |
+| Main and extra deck count (`N`) | Total number of cards in both decks |
+| Side deck count (`S`) | Number of side deck cards, or `0` for an empty side deck |
+| Main and extra deck IDs | `N` card IDs, main deck first, then extra deck |
+| Side deck IDs | `S` card IDs |
+
+Repeat each card ID once per copy. The decoded payload must contain exactly `8 + 4 × (N + S)` bytes. As with a `.ydk` file, WindBot uses the local card database to identify extra deck cards and skips unknown IDs.
+
+For a small encoding example, take one main deck card (`89631139`), one extra deck card (`23995346`) and one side deck card (`14558127`). Encoding the five integers `2, 1, 89631139, 23995346, 14558127` gives the following option.
+
+```text
+DeckCode=AgAAAAEAAACjqVcF0iNuAa8j3gA=
+```
 
 ## Server mode
 
@@ -65,7 +87,9 @@ Start the server from the repository root.
 http://127.0.0.1:2399/?name=%E2%91%A8&deck=Blue-Eyes&host=127.0.0.1&port=7911&dialog=cirno.zh-CN
 ```
 
-Query parameter names are lowercase. Supported parameters are `name`, `deck`, `host`, `port`, `dialog`, `version`, `password`, `hand`, `debug`, and `chat`. The `host` and `port` parameters are required. If `name` is omitted, uses the selected bot's Chinese name. `deckfile` is not supported.
+Query parameter names are lowercase. Supported parameters are `name`, `deck`, `host`, `port`, `dialog`, `version`, `password`, `hand`, `deckcode`, `seed`, `gofirst`, `debug`, and `chat`. The `host` and `port` parameters are required. If `name` is omitted, uses the selected bot's Chinese name. `deckfile` is not supported.
+
+URL-encode `deckcode`, especially `+` as `%2B`. The worker checks the code after the request is accepted. Set `seed` from 1 to 2147483647 or omit it for automatic seeding. Use `gofirst=true` to force first turn.
 
 The server listens on 127.0.0.1. GET /runbot accepts the same parameters as /. GET /bots and /bots.json list the built-in Normal decks. GET /favicon.ico returns the embedded icon.
 

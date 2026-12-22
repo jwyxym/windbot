@@ -59,12 +59,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
 			"NAME" => "Name",
 			"DECK" => "Deck",
 			"DECKFILE" => "DeckFile",
+			"DECKCODE" => "DeckCode",
 			"DIALOG" => "Dialog",
 			"HOST" => "Host",
 			"HOSTINFO" => "HostInfo",
 			"PORT" => "Port",
 			"VERSION" => "Version",
 			"HAND" => "Hand",
+			"SEED" => "Seed",
+			"GOFIRST" => "GoFirst",
 			"DEBUG" => "Debug",
 			"CHAT" => "Chat",
 			"USEPREERRATAEFFECTS" => "UsePreErrataEffects",
@@ -77,7 +80,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 			_ => continue,
 		};
 		let parsed: Value = match field {
-			"Port" | "Version" | "Hand" => {
+			"Port" | "Version" | "Hand" | "Seed" => {
 				let number: i32 = if let Some(hex) = value.strip_prefix("0x") {
 					u32::from_str_radix(hex, 16)? as i32
 				} else {
@@ -85,7 +88,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 				};
 				Value::from(number)
 			}
-			"Debug" | "Chat" | "UsePreErrataEffects" => {
+			"Debug" | "Chat" | "GoFirst" | "UsePreErrataEffects" => {
 				let enabled: bool = if value.eq_ignore_ascii_case("true") {
 					true
 				} else if value.eq_ignore_ascii_case("false") {

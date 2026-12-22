@@ -20,9 +20,11 @@ namespace WindBot.Game
         public string Username;
         public string Deck;
         public string DeckFile;
+        public string DeckCode;
         public string Dialog;
         internal bool ExternalDialog { get; private set; }
         public int Hand;
+        public bool GoFirst;
         public bool Debug;
         public bool UsePreErrataEffects { get; private set; }
         public bool _chat;
@@ -40,9 +42,11 @@ namespace WindBot.Game
             Username = Info.Name;
             Deck = Info.Deck;
             DeckFile = Info.DeckFile;
+            DeckCode = Info.DeckCode;
             Dialog = Info.Dialog;
             ExternalDialog = Info.Dialog != null;
             Hand = Info.Hand;
+            GoFirst = Info.GoFirst;
             Debug = Info.Debug;
             UsePreErrataEffects = Info.UsePreErrataEffects;
             _chat = Info.Chat;

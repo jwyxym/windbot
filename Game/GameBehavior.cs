@@ -50,7 +50,9 @@ namespace WindBot.Game
 
             _ai = new GameAI(Game, _duel);
             Game.SetDeckContext(_ai.Executor.GetType().Name);
-            Deck = Deck.Load(Game.DeckFile ?? _ai.Executor.Deck, allowPath: Game.DeckFile != null);
+            Deck = Game.DeckCode != null
+                ? Deck.LoadFromCode(Game.DeckCode)
+                : Deck.Load(Game.DeckFile ?? _ai.Executor.Deck, allowPath: Game.DeckFile != null);
 
             _select_hint = 0;
         }
@@ -201,7 +203,10 @@ namespace WindBot.Game
 
             if (Deck == null)
             {
-                Logger.WriteErrorLine("Deck file not found or unreadable. File: " + (Game.DeckFile ?? _ai.Executor.Deck), null);
+                if (Game.DeckCode != null)
+                    Logger.WriteErrorLine("Invalid DeckCode. Expected a Base64-encoded UpdateDeck payload.", null);
+                else
+                    Logger.WriteErrorLine("Deck file not found or unreadable. File: " + (Game.DeckFile ?? _ai.Executor.Deck), null);
                 _ai.OnDeckError(DeckError.File);
                 return;
             }
@@ -212,22 +217,19 @@ namespace WindBot.Game
                 // Continue execution and let the server handle the oversized deck issue.
             }
 
-            BinaryWriter deck = GamePacketFactory.Create(CtosMessage.UpdateDeck);
-            deck.Write(Deck.Cards.Count + Deck.ExtraCards.Count);
-            deck.Write(Deck.SideCards.Count);
-            foreach (NamedCard card in Deck.Cards)
-                deck.Write(card.Id);
-            foreach (NamedCard card in Deck.ExtraCards)
-                deck.Write(card.Id);
-            foreach (NamedCard card in Deck.SideCards)
-                deck.Write(card.Id);
-            Connection.Send(deck);
+            SendDeck();
             _ai.OnJoinGame();
         }
 
         private void OnChangeSide(BinaryReader packet)
         {
             _chatPlayerOrderSwapped = false;
+            SendDeck();
+            _ai.OnJoinGame();
+        }
+
+        private void SendDeck()
+        {
             BinaryWriter deck = GamePacketFactory.Create(CtosMessage.UpdateDeck);
             deck.Write(Deck.Cards.Count + Deck.ExtraCards.Count);
             deck.Write(Deck.SideCards.Count);
@@ -238,7 +240,6 @@ namespace WindBot.Game
             foreach (NamedCard card in Deck.SideCards)
                 deck.Write(card.Id);
             Connection.Send(deck);
-            _ai.OnJoinGame();
         }
 
         private void OnTypeChange(BinaryReader packet)
