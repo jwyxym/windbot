@@ -180,8 +180,19 @@ jobs:
           shopt -s nullglob
           static_dirs=(downloaded/windbot-*-static)
           executables=(downloaded/windbot-*/*.tar.gz)
-          test "${#static_dirs[@]}" -eq 14
-          test "${#executables[@]}" -eq 14
+          # 7 publish targets and 2 Alpine targets.
+          expected=9
+          if (( ${#static_dirs[@]} != expected || ${#executables[@]} != expected )); then
+            echo "::error::Expected $expected static libraries and $expected executables, found ${#static_dirs[@]} and ${#executables[@]} respectively."
+            exit 1
+          fi
+          for directory in "${static_dirs[@]}"; do
+            platform="${directory%-static}"
+            if [[ ! -f "$platform/${platform##*/}.tar.gz" ]]; then
+              echo "::error::Missing executable archive for ${platform##*/}"
+              exit 1
+            fi
+          done
           mkdir -p release-assets
           cp "${executables[@]}" release-assets/
           for directory in "${static_dirs[@]}"; do
