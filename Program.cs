@@ -15,12 +15,12 @@ namespace WindBot
 
         internal static int RunBot(WindBotInfo info)
         {
+            GameClient client = null;
             // All errors should be caught instead of causing the program to crash.
             try
             {
-                if (info.Seed != 0)
-                    _seededRandom = new Random(info.Seed);
-                GameClient client = new GameClient(info);
+                _seededRandom = new Random(info.Seed != 0 ? info.Seed : System.Security.Cryptography.RandomNumberGenerator.GetInt32(int.MaxValue));
+                client = new GameClient(info);
                 Logger.SetContext(client.GetLogContext);
                 client.Start();
                 Logger.DebugWriteLine(client.Username + " started.");
@@ -39,6 +39,8 @@ namespace WindBot
                     {
                         if (Debugger.IsAttached)
                             throw;
+                        client?.Log?.Event("error", new LogRecord { ["code"] = "Tick", ["detail"] = ex.ToString() });
+                        client?.Log?.AbortRequest();
                         Logger.WriteErrorLine("Tick Error", ex);
                     }
                 }
@@ -49,13 +51,22 @@ namespace WindBot
             {
                 if (Debugger.IsAttached)
                     throw;
+                client?.Log?.Event("error", new LogRecord { ["code"] = "Run", ["detail"] = ex.ToString() });
                 Logger.WriteErrorLine("Run Error", ex);
                 return 1;
             }
             finally
             {
-                _seededRandom = null;
-                Logger.ClearContext();
+                try
+                {
+                    client?.Behavior?.FinishDuel("disconnect");
+                }
+                finally
+                {
+                    _seededRandom = null;
+                    info.LogEntry?.FailIfPending();
+                    Logger.ClearContext();
+                }
             }
         }
 

@@ -46,11 +46,15 @@ namespace WindBot
         }
 
         [UnmanagedCallersOnly(EntryPoint = "windbot_serve", CallConvs = new[] { typeof(CallConvCdecl) })]
-        public static int Serve(int port)
+        public static int Serve(int port, IntPtr json, UIntPtr length)
         {
             bool registered = false;
             try
             {
+                WindBotInfo options = JsonSerializer.Deserialize(CopyInput(json, length), NativeJsonContext.Default.WindBotInfo);
+                if (options == null)
+                    throw new ArgumentException("Invalid server options.");
+                options.ValidateLogging();
                 if (port < 1 || port > 65535)
                     throw new ArgumentException("Invalid server port.");
                 lock (Sync)
@@ -63,7 +67,7 @@ namespace WindBot
                     Program.ServerMode = true;
                     registered = true;
                 }
-                Server.Run(port);
+                Server.Run(port, options);
                 _lastError = null;
                 return 0;
             }
@@ -94,6 +98,7 @@ namespace WindBot
                 WindBotInfo info = JsonSerializer.Deserialize(CopyInput(json, length), NativeJsonContext.Default.WindBotInfo);
                 if (info == null || String.IsNullOrWhiteSpace(info.Host) || info.Port < 1 || info.Port > 65535)
                     throw new ArgumentException("Invalid bot options.");
+                info.ValidateLogging();
                 lock (Sync)
                 {
                     if (!NamedCardsManager.IsInitialized)

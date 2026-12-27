@@ -69,6 +69,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
 			"SEED" => "Seed",
 			"GOFIRST" => "GoFirst",
 			"DEBUG" => "Debug",
+			"DEBUGPRINTTOCONSOLE" => "DebugPrintToConsole",
+			"DEBUGLOGSAVE" => "DebugLogSave",
+			"DEBUGLOGCACHE" => "DebugLogCache",
+			"DEBUGLOGDIRECTORY" => "DebugLogDirectory",
+			"DEBUGLOGCACHEMAXMIB" => "DebugLogCacheMaxMiB",
+			"DEBUGLOGCACHEMAXCOUNT" => "DebugLogCacheMaxCount",
+			"DEBUGLOGCACHELIFETIMESECONDS" => "DebugLogCacheLifetimeSeconds",
+			"DEBUGLOGCACHECLEANUPINTERVALSECONDS" => "DebugLogCacheCleanupIntervalSeconds",
+			"DEBUGLOGSPILLTHRESHOLDMIB" => "DebugLogSpillThresholdMiB",
 			"CHAT" => "Chat",
 			"USEPREERRATAEFFECTS" => "UsePreErrataEffects",
 			"CONFIG" => {
@@ -80,7 +89,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 			_ => continue,
 		};
 		let parsed: Value = match field {
-			"Port" | "Version" | "Hand" | "Seed" => {
+			"Port" | "Version" | "Hand" | "Seed"
+			| "DebugLogCacheMaxMiB" | "DebugLogCacheMaxCount" | "DebugLogCacheLifetimeSeconds"
+			| "DebugLogCacheCleanupIntervalSeconds" | "DebugLogSpillThresholdMiB" => {
 				let number: i32 = if let Some(hex) = value.strip_prefix("0x") {
 					u32::from_str_radix(hex, 16)? as i32
 				} else {
@@ -88,7 +99,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 				};
 				Value::from(number)
 			}
-			"Debug" | "Chat" | "GoFirst" | "UsePreErrataEffects" => {
+			"Debug" | "DebugPrintToConsole" | "DebugLogCache" | "Chat" | "GoFirst" | "UsePreErrataEffects" => {
 				let enabled: bool = if value.eq_ignore_ascii_case("true") {
 					true
 				} else if value.eq_ignore_ascii_case("false") {
@@ -110,7 +121,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 	load_cards(&cards)?;
 	drop(cards);
 	if server_mode {
-		serve(server_port)?;
+		serve(server_port, Some(&json))?;
 	} else {
 		run(Some(&json))?;
 	}

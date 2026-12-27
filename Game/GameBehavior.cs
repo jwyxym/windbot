@@ -26,8 +26,10 @@ namespace WindBot.Game
 
         private Room _room;
         private Duel _duel;
+        private DuelLogger Log { get { return Game.Log; } }
         private int _hand;
-        private bool _debug;
+        private int _chainNumber;
+        private bool _duelActive;
         private bool _isTag;
         private bool _botDeckActive;
         private bool _botDeckNeedsInitialHandSync;
@@ -40,7 +42,7 @@ namespace WindBot.Game
             Game = game;
             Connection = game.Connection;
             _hand = game.Hand;
-            _debug = game.Debug;           
+
             _packets = new Dictionary<StocMessage, Action<BinaryReader>>();
             _messages = new Dictionary<GameMessage, Action<BinaryReader>>();
             RegisterPackets();
@@ -55,6 +57,46 @@ namespace WindBot.Game
                 : Deck.Load(Game.DeckFile ?? _ai.Executor.Deck, allowPath: Game.DeckFile != null);
 
             _select_hint = 0;
+        }
+
+        private static string Side(int player)
+        {
+            return player == 0 ? "BOT" : "OPP";
+        }
+
+        private void Respond(int value)
+        {
+            if (Log != null)
+            {
+                string action = null;
+                if (Game.CurrentSTOCMessage == "SelectIdleCmd")
+                    action = ((MainPhaseAction.MainAction)(value & 65535)).ToString();
+                else if (Game.CurrentSTOCMessage == "SelectBattleCmd")
+                    action = ((BattlePhaseAction.BattleAction)(value & 65535)).ToString();
+                else if (Game.CurrentSTOCMessage == "SelectChain")
+                    action = value == -1 ? "pass" : "activate";
+                Log.Decision(new LogRecord { ["action"] = action, ["value"] = value, ["index"] = action == null || Game.CurrentSTOCMessage == "SelectChain" ? value : value >> 16 });
+            }
+            try { Connection.Send(CtosMessage.Response, value); }
+            catch
+            {
+                Log?.Response(value, "failed");
+                throw;
+            }
+            Log?.Response(value, "submitted");
+        }
+
+        private void Respond(BinaryWriter reply)
+        {
+            int[] bytes = Log == null ? null : ((MemoryStream)reply.BaseStream).ToArray().Skip(1).Select(b => (int)b).ToArray();
+            Log?.Decision(bytes);
+            try { Connection.Send(reply); }
+            catch
+            {
+                Log?.Response(bytes, "failed");
+                throw;
+            }
+            Log?.Response(bytes, "submitted");
         }
 
         public int GetLocalPlayer(int player)
@@ -132,7 +174,7 @@ namespace WindBot.Game
             _messages.Add(GameMessage.NewTurn, OnNewTurn);
             _messages.Add(GameMessage.NewPhase, OnNewPhase);
             _messages.Add(GameMessage.Damage, OnDamage);
-            _messages.Add(GameMessage.PayLpCost, OnDamage);
+            _messages.Add(GameMessage.PayLpCost, OnPayLpCost);
             _messages.Add(GameMessage.Recover, OnRecover);
             _messages.Add(GameMessage.LpUpdate, OnLpUpdate);
             _messages.Add(GameMessage.Move, OnMove);
@@ -181,7 +223,7 @@ namespace WindBot.Game
             _messages.Add(GameMessage.SpSummoning, OnSpSummoning);
             _messages.Add(GameMessage.SpSummoned, OnSpSummoned);
             _messages.Add(GameMessage.FlipSummoning, OnFlipSummoning);
-            _messages.Add(GameMessage.FlipSummoned, OnSummoned);
+            _messages.Add(GameMessage.FlipSummoned, OnFlipSummoned);
             _messages.Add(GameMessage.ConfirmCards, OnConfirmCards);
             _messages.Add(GameMessage.PlayerHint, OnPlayerHint);
 
@@ -339,8 +381,20 @@ namespace WindBot.Game
             //Connection.Close();
         }
         
+        internal void FinishDuel(string reason)
+        {
+            if (!_duelActive) return;
+            _duelActive = false;
+            _ai.ResetPhaseSelections(reason);
+            Log?.Finish(reason);
+            Game.Log = null;
+            foreach (var field in _duel.Fields)
+                field.Log = null;
+        }
+
         private void OnDuelEnd(BinaryReader packet)
         {
+            FinishDuel("duel_end");
             Thread.Sleep(500);
             Connection.Close();
         }
@@ -372,7 +426,8 @@ namespace WindBot.Game
             packet.ReadByte();
             packet.ReadByte();
             uint pcode = packet.ReadUInt32();
-            Logger.DebugWriteLine("Error message received: " + msg + ", code: " + pcode);
+            Log?.Event("error", new LogRecord { ["msg"] = msg, ["pcode"] = pcode });
+            Logger.WriteErrorLine("Error message received: " + msg + ", code: " + pcode, null);
             if (msg == 2) //ERRMSG_DECKERROR
             {
                 int code = (int)(pcode & 0xFFFFFFF);
@@ -396,6 +451,7 @@ namespace WindBot.Game
 
         private void OnRetry(BinaryReader packet)
         {
+            Log?.Retry();
             _ai.OnRetry();
             Connection.Close();
             Logger.WriteErrorLine("Got MSG_RETRY. Last message is " + _lastMessage);
@@ -406,6 +462,7 @@ namespace WindBot.Game
             int type = packet.ReadByte();
             int player = GetLocalPlayer(packet.ReadByte());
             int data = packet.ReadInt32();
+            Log?.Event("hint", new LogRecord { ["type"] = type, ["player"] = player, ["data"] = data });
             if (type == 1) // HINT_EVENT
             {
                 if (data == 24) // battling
@@ -427,13 +484,14 @@ namespace WindBot.Game
             }
             if (type == 11) // HINT_ZONE
             {
-                Logger.DebugWriteLine("HINT_ZONE received: player=" + player + ", zone=" + data);
                 _ai.OnHintZone(player, data);
             }
         }
 
         private void OnStart(BinaryReader packet)
         {
+            FinishDuel("next_duel");
+            _duelActive = true;
             int type = packet.ReadByte();
             _duel.IsFirst = (type & 0xF) == 0;
             // The server may reorder player types for turn order, while room names remain in lobby slots.
@@ -478,43 +536,34 @@ namespace WindBot.Game
             _duel.SolvingChainIndex = 0;
             _duel.NegatedChainIndexList.Clear();
 
-            if (_isTag)
+            if (Game.Debug)
             {
-                Logger.DebugWriteLine("Duel started: " + _room.Names[0] + " and " + _room.Names[1] +
-                    " versus " + _room.Names[2] + " and " + _room.Names[3]);
-            }
-            else
-            {
-                Logger.DebugWriteLine("Duel started: " + _room.Names[0] + " versus " + _room.Names[1]);
+                _chainNumber = 0;
+                Game.Log = new DuelLogger(_duel, Game.LogEntry, Game.Options);
+                Game.LogEntry = null;
+                foreach (var field in _duel.Fields)
+                    field.Log = Log;
+                Log.Start(Game, Deck, _room, duel_rule, _ai.Executor);
             }
             _ai.OnStart();
         }
 
         private void OnWin(BinaryReader packet)
         {
-            int result = GetLocalPlayer(packet.ReadByte());
-
-            string otherName;
-            if (_isTag)
+            int raw = packet.ReadByte();
+            int result = raw < 2 ? GetLocalPlayer(raw) : raw;
+            if (Log != null)
             {
-                int opponentTeamPosition = _room.Position < 2 ? 2 : 0;
-                otherName = _room.Names[opponentTeamPosition] + " and " +
-                    _room.Names[opponentTeamPosition + 1];
+                int reason = packet.BaseStream.Position < packet.BaseStream.Length ? packet.ReadByte() : -1;
+                Log.Result = result == 2 ? "Draw" : result == 0 ? "Win" : result == 1 ? "Lose" : "Unknown";
+                Log.Event("win", new LogRecord { ["raw"] = raw, ["reason"] = reason, ["result"] = Log.Result }, Log.Result);
             }
-            else
-            {
-                otherName = _room.Position == 0 ? _room.Names[1] : _room.Names[0];
-            }
-            string textResult = (result == 2 ? "Draw" : result == 0 ? "Win" : "Lose");
-            Logger.DebugWriteLine("Duel finished against " + otherName + ", result: " + textResult);
         }
 
         private void OnDraw(BinaryReader packet)
         {
             int player = GetLocalPlayer(packet.ReadByte());
             int count = packet.ReadByte();
-            if (_debug)
-                Logger.WriteLine("(" + player.ToString() + " draw " + count.ToString() + " card)");
 
             for (int i = 0; i < count; ++i)
             {
@@ -526,12 +575,20 @@ namespace WindBot.Game
                 _duel.AddCard(CardLocation.Hand, card, player, -1, 0, cardId);
             }
             ValidateBotDeckCount();
+            if (Log != null)
+            {
+                var drawn = _duel.Fields[player].Hand.Skip(_duel.Fields[player].Hand.Count - count).ToList();
+                Log.Event("draw", new LogRecord { ["player"] = player, ["count"] = count, ["drawn"] = drawn }, Side(player) + " draw " + count +
+                    (player == 0 ? " " + string.Join(", ", drawn.Select(c => Log.Label(c.RawId))) : ""));
+            }
             _ai.OnDraw(player);
         }
 
         private void OnShuffleDeck(BinaryReader packet)
         {
             int player = GetLocalPlayer(packet.ReadByte());
+            Log?.Forget(_duel.Fields[player].Deck);
+            Log?.Event("shuffle", new LogRecord { ["player"] = player, ["zone"] = "Deck" });
             foreach (ClientCard card in _duel.Fields[player].Deck)
                 card.SetId(0);
         }
@@ -539,6 +596,8 @@ namespace WindBot.Game
         private void OnShuffleHand(BinaryReader packet)
         {
             int player = GetLocalPlayer(packet.ReadByte());
+            Log?.Forget(_duel.Fields[player].Hand);
+            Log?.Event("shuffle", new LogRecord { ["player"] = player, ["zone"] = "Hand" });
             packet.ReadByte();
             foreach (ClientCard card in _duel.Fields[player].Hand)
                 card.SetId(packet.ReadInt32());
@@ -547,6 +606,8 @@ namespace WindBot.Game
         private void OnShuffleExtra(BinaryReader packet)
         {
             int player = GetLocalPlayer(packet.ReadByte());
+            Log?.Forget(_duel.Fields[player].ExtraDeck.Where(c => !c.IsFaceup()));
+            Log?.Event("shuffle", new LogRecord { ["player"] = player, ["zone"] = "ExtraDeck" });
             packet.ReadByte();
             foreach (ClientCard card in _duel.Fields[player].ExtraDeck)
             {
@@ -559,6 +620,7 @@ namespace WindBot.Game
         {
             int location = packet.ReadByte();
             int count = packet.ReadByte();
+            Log?.Event("shuffle", new LogRecord { ["location"] = location, ["count"] = count });
             ClientCard[] list = new ClientCard[5];
             for (int i = 0; i < count; ++i)
             {
@@ -571,6 +633,7 @@ namespace WindBot.Game
                 list[i] = card;
                 card.SetId(0);
             }
+            Log?.Forget(list);
             for (int i = 0; i < count; ++i)
             {
                 int player = GetLocalPlayer(packet.ReadByte());
@@ -594,6 +657,8 @@ namespace WindBot.Game
         {
             int player = GetLocalPlayer(packet.ReadByte());
             ClientField field = _duel.Fields[player];
+            Log?.Forget(field.Deck.Concat(field.Graveyard));
+            Log?.Event("shuffle", new LogRecord { ["player"] = player, ["kind"] = "SwapGraveDeck" });
             IList<ClientCard> oldDeck = field.Deck.ToList();
             IList<ClientCard> oldGraveyard = field.Graveyard.ToList();
             if (player == 0 && _botDeckActive)
@@ -609,12 +674,12 @@ namespace WindBot.Game
                 if (card.IsExtraCard())
                 {
                     _duel.AddCard(CardLocation.Extra, card, player, extraSequence++,
-                        (int)CardPosition.FaceDownDefence, card.Id);
+                        (int)CardPosition.FaceDownDefence, card.RawId);
                 }
                 else
                 {
                     _duel.AddCard(CardLocation.Deck, card, player, deckSequence++,
-                        (int)CardPosition.FaceDownDefence, card.Id);
+                        (int)CardPosition.FaceDownDefence, card.RawId);
                 }
             }
 
@@ -623,7 +688,7 @@ namespace WindBot.Game
             {
                 card.LastLocation = CardLocation.Deck;
                 _duel.AddCard(CardLocation.Grave, card, player, graveSequence++,
-                    (int)CardPosition.FaceUp, card.Id);
+                    (int)CardPosition.FaceUp, card.RawId);
             }
             ValidateBotDeckCount();
         }
@@ -644,6 +709,8 @@ namespace WindBot.Game
             int hcount = packet.ReadByte();
             /*int topcode = */ packet.ReadInt32();
             ClientField field = _duel.Fields[player];
+            Log?.Forget(field.Hand.Concat(field.Deck).Concat(field.ExtraDeck));
+            Log?.Event("shuffle", new LogRecord { ["player"] = player, ["kind"] = "TagSwap" });
 
             if (player == 0)
             {
@@ -707,33 +774,15 @@ namespace WindBot.Game
         {
             _duel.Turn++;
             _duel.Player = GetLocalPlayer(packet.ReadByte());
+            Log?.Event("turn", new LogRecord { ["Turn"] = _duel.Turn, ["Player"] = _duel.Player }, "T" + _duel.Turn + " " + Side(_duel.Player) + " LP " + _duel.Fields[0].LifePoints + "/" + _duel.Fields[1].LifePoints);
+            Log?.Snapshot();
             _ai.OnNewTurn();
         }
 
         private void OnNewPhase(BinaryReader packet)
         {
             _duel.Phase = (DuelPhase)packet.ReadInt16();
-            if (_debug && _duel.Phase == DuelPhase.Standby)
-            {
-                Logger.WriteLine("*********Bot Hand*********");
-                foreach (ClientCard card in _duel.Fields[0].Hand)
-                {
-                    Logger.WriteLine(card.Name);
-                }
-                Logger.WriteLine("*********Bot Spell*********");
-                foreach (ClientCard card in _duel.Fields[0].SpellZone)
-                {
-                    Logger.WriteLine(card?.Name);
-                }
-                Logger.WriteLine("*********Bot Monster*********");
-                foreach (ClientCard card in _duel.Fields[0].MonsterZone)
-                {
-                    Logger.WriteLine(card?.Name);
-                }
-                Logger.WriteLine("*********Finish*********");
-            }
-            if (_debug)
-                Logger.WriteLine("(Go to " + (_duel.Phase.ToString()) + ")");
+
             _duel.LastSummonPlayer = -1;
             _duel.SummoningCards.Clear();
             _duel.LastSummonedCards.Clear();
@@ -746,32 +795,63 @@ namespace WindBot.Game
                 monster.IsLastAttacker = false;
             }
             _select_hint = 0;
+            if (Log != null)
+            {
+                string summary = _duel.Phase.ToString();
+                if (_duel.Phase == DuelPhase.Standby)
+                {
+                    summary += " Hand[" + string.Join(", ", _duel.Fields[0].Hand.Select(c => Log.Label(c.RawId))) + "]";
+                    for (int p = 0; p < 2; p++)
+                        summary += " " + Side(p) + "[" + string.Join(", ", _duel.Fields[p].MonsterZone.Concat(_duel.Fields[p].SpellZone)
+                            .Where(c => c != null).Select(c => c.Location + "#" + c.Sequence + " " + Log.Label(c.RawId))) + "]";
+                }
+                Log.Event("phase", new LogRecord { ["phase"] = _duel.Phase.ToString() }, summary);
+                Log.Snapshot();
+            }
             _ai.OnNewPhase();
         }
 
         private void OnDamage(BinaryReader packet)
         {
+            InternalOnDamage(packet);
+        }
+
+        private void OnPayLpCost(BinaryReader packet)
+        {
+            InternalOnDamage(packet);
+        }
+
+        private void InternalOnDamage(BinaryReader packet)
+        {
             int player = GetLocalPlayer(packet.ReadByte());
-            int final = _duel.Fields[player].LifePoints - packet.ReadInt32();
-            if (final < 0) final = 0;
-            if (_debug)
-                Logger.WriteLine("(" + player.ToString() + " got damage , LifePoint left = " + final.ToString() + ")");
+            int amount = packet.ReadInt32();
+            int final = Math.Max(0, _duel.Fields[player].LifePoints - amount);
+            Log?.Event("lp", new LogRecord { ["player"] = player, ["before"] = _duel.Fields[player].LifePoints, ["amount"] = amount, ["final"] = final, ["kind"] = Game.CurrentSTOCMessage }, Side(player) + " " + Game.CurrentSTOCMessage + " " + amount + " LP " + final);
             _duel.Fields[player].LifePoints = final;
         }
 
         private void OnRecover(BinaryReader packet)
         {
             int player = GetLocalPlayer(packet.ReadByte());
-            int final = _duel.Fields[player].LifePoints + packet.ReadInt32();
-            if (_debug)
-                Logger.WriteLine("(" + player.ToString() + " got healed , LifePoint left = " + final.ToString() + ")");
+            int amount = packet.ReadInt32();
+            int final = _duel.Fields[player].LifePoints + amount;
+            Log?.Event("lp", new LogRecord { ["player"] = player, ["before"] = _duel.Fields[player].LifePoints, ["amount"] = amount, ["final"] = final, ["kind"] = "Recover" }, Side(player) + " recover LP " + final);
             _duel.Fields[player].LifePoints = final;
         }
 
         private void OnLpUpdate(BinaryReader packet)
         {
             int player = GetLocalPlayer(packet.ReadByte());
-            _duel.Fields[player].LifePoints = packet.ReadInt32();
+            int final = packet.ReadInt32();
+            Log?.Event("lp", new LogRecord { ["player"] = player, ["before"] = _duel.Fields[player].LifePoints, ["final"] = final, ["kind"] = "Update" }, Side(player) + " LP " + final);
+            _duel.Fields[player].LifePoints = final;
+        }
+
+        private string MoveLocation(int location, int sequence, int position, ClientCard host)
+        {
+            if ((location & (int)CardLocation.Overlay) == 0)
+                return (CardLocation)location + "#" + sequence;
+            return Log.Label(host?.RawId ?? 0) + "@" + (CardLocation)(location & 0x7f) + "#" + sequence + "/xyz[" + position + "]";
         }
 
         private void OnMove(BinaryReader packet)
@@ -781,13 +861,14 @@ namespace WindBot.Game
             int cardId = packet.ReadInt32();
             int previousControler = GetLocalPlayer(packet.ReadByte());
             int previousLocation = packet.ReadByte();
+            int originalLocation = previousLocation;
             int previousSequence = packet.ReadSByte();
             int previousPosition = packet.ReadByte();
             int currentControler = GetLocalPlayer(packet.ReadByte());
             int currentLocation = packet.ReadByte();
             int currentSequence = packet.ReadSByte();
             int currentPosition = packet.ReadByte();
-            packet.ReadInt32(); // reason
+            int reason = packet.ReadInt32();
 
             // Keep logical locations for AI callbacks. The compound protocol locations are
             // still needed below to find the host card and the material by index.
@@ -810,21 +891,20 @@ namespace WindBot.Game
                     card.ClearCardTargets();
                 }
             }
+            ClientCard previousHost = null, currentHost = null;
             int trackedCardId = cardId;
             if (trackedCardId == 0 && card != null)
-                trackedCardId = card.Id;
+                trackedCardId = card.RawId;
             TrackDeckMove(trackedCardId, previousControler, previousLocation, currentControler, currentLocation);
             if ((previousLocation & (int)CardLocation.Overlay) != 0)
             {
                 // Detach by index rather than ID because a host may have multiple materials
                 // with the same card ID. GetCard reconstructed the material object above.
                 int overlayTargetLocation = previousLocation & 0x7f;
-                ClientCard overlayTarget = _duel.GetCard(previousControler, (CardLocation)overlayTargetLocation, previousSequence);
-                if (overlayTarget != null && previousPosition < overlayTarget.Overlays.Count)
+                previousHost = _duel.GetCard(previousControler, (CardLocation)overlayTargetLocation, previousSequence);
+                if (previousHost != null && previousPosition < previousHost.RawOverlays.Count)
                 {
-                    if (_debug)
-                        Logger.WriteLine("(" + previousControler.ToString() + " 's " + (overlayTarget.Name ?? "UnKnowCard") + " deattach " + (NamedCard.Get(cardId)?.Name) + ")");
-                    overlayTarget.Overlays.RemoveAt(previousPosition);
+                    previousHost.RawOverlays.RemoveAt(previousPosition);
                 }
                 if (card == null)
                     card = new ClientCard(cardId, CardLocation.Overlay, 0, 0);
@@ -841,12 +921,10 @@ namespace WindBot.Game
                 // WindBot stores attached materials only as IDs on the host, so Duel no longer
                 // retains this ClientCard. Normalize it for OnMove and any executor references to it.
                 int overlayTargetLocation = currentLocation & 0x7f;
-                ClientCard overlayTarget = _duel.GetCard(currentControler, (CardLocation)overlayTargetLocation, currentSequence);
-                if (overlayTarget != null)
+                currentHost = _duel.GetCard(currentControler, (CardLocation)overlayTargetLocation, currentSequence);
+                if (currentHost != null)
                 {
-                    if (_debug)
-                        Logger.WriteLine("(" + previousControler.ToString() + " 's " + (overlayTarget.Name ?? "UnKnowCard") + " overlay " + (NamedCard.Get(cardId)?.Name) + ")");
-                    overlayTarget.Overlays.Add(cardId);
+                    currentHost.RawOverlays.Add(cardId);
                 }
                 if (card != null)
                 {
@@ -861,9 +939,6 @@ namespace WindBot.Game
             {
                 if (previousLocation == 0)
                 {
-                    if (_debug)
-                        Logger.WriteLine("(" + previousControler.ToString() + " 's " + (NamedCard.Get(cardId)?.Name)
-                        + " appear in " + (CardLocation)currentLocation + ")");
                     // Reuse a reconstructed overlay material so its LastLocation survives the
                     // move. For a genuinely new card, create the client object before adding it.
                     if (card == null)
@@ -875,16 +950,20 @@ namespace WindBot.Game
                     _duel.AddCard((CardLocation)currentLocation, card, currentControler, currentSequence, currentPosition, cardId);
                     if (card != null && previousLocation != currentLocation)
                         card.IsSpecialSummoned = false;
-                    if (_debug && card != null)
-                        Logger.WriteLine("(" + previousControler.ToString() + " 's " + (card.Name ?? "UnKnowCard")
-                        + " from " +
-                        (CardLocation)previousLocation + " move to " + (CardLocation)currentLocation + ")");
                 }
             }
 
             // Report Overlay as the material's location instead of the encoded host zone. This
             // prevents deck executors from treating material attachment as entry to a field zone.
             ValidateBotDeckCount();
+            Log?.Event("move", new LogRecord { ["cardId"] = cardId, ["card"] = card, ["previousControler"] = previousControler, ["previousLocation"] = originalLocation, ["previousSequence"] = previousSequence, ["previousPosition"] = previousPosition,
+                ["currentControler"] = currentControler, ["currentLocation"] = currentLocation, ["currentSequence"] = currentSequence, ["currentPosition"] = currentPosition, ["reason"] = reason },
+                Side(previousControler) + " " + Log.Label(card != null && card.RawId != 0 ? card.RawId : cardId) + " " +
+                MoveLocation(originalLocation, previousSequence, previousPosition, previousHost) + " -> " + Side(currentControler) + " " +
+                MoveLocation(currentLocation, currentSequence, currentPosition, currentHost) +
+                (currentMoveLocation == (int)CardLocation.Overlay ? "" : " " + (CardPosition)currentPosition));
+            if (Log != null && card != null && (currentLocation == (int)CardLocation.Deck || card.RawId == 0))
+                Log.Forget(new[] { card });
             _ai.OnMove(card, previousControler, previousMoveLocation, currentControler, currentMoveLocation);
         }
 
@@ -903,8 +982,9 @@ namespace WindBot.Game
             ClientCard card1 = _duel.GetCard(controler1, (CardLocation)location1, sequence1);
             ClientCard card2 = _duel.GetCard(controler2, (CardLocation)location2, sequence2);
             if (card1 == null || card2 == null) return;
-            int trackedCardId1 = cardId1 != 0 ? cardId1 : card1.Id;
-            int trackedCardId2 = cardId2 != 0 ? cardId2 : card2.Id;
+            Log?.Event("swap", new LogRecord { ["card1"] = card1, ["card2"] = card2 }, "Swap " + Log.Label(card1.RawId) + " / " + Log.Label(card2.RawId));
+            int trackedCardId1 = cardId1 != 0 ? cardId1 : card1.RawId;
+            int trackedCardId2 = cardId2 != 0 ? cardId2 : card2.RawId;
             TrackDeckMove(trackedCardId1, controler1, location1, controler2, location2);
             TrackDeckMove(trackedCardId2, controler2, location2, controler1, location1);
             _duel.RemoveCard((CardLocation)location1, card1, controler1, sequence1);
@@ -927,15 +1007,11 @@ namespace WindBot.Game
 
             ClientCard attackcard = _duel.GetCard(ca, (CardLocation)la, sa);
             ClientCard defendcard = _duel.GetCard(cd, (CardLocation)ld, sd);
-            if (_debug)
-            {
-                if (defendcard == null) Logger.WriteLine("(" + (attackcard.Name ?? "UnKnowCard") + " direct attack!!)");
-                else Logger.WriteLine("(" + ca.ToString() + " 's " + (attackcard.Name ?? "UnKnowCard") + " attack  " + cd.ToString() + " 's " + (defendcard.Name ?? "UnKnowCard") + ")");
-            }                
+            Log?.Event("attack", new LogRecord { ["attackcard"] = attackcard, ["defendcard"] = defendcard }, Side(ca) + " " + Log.Label(attackcard.RawId) + " attacks " + (ld == 0 ? "directly" : Log.Label(defendcard?.RawId ?? 0)));
             _duel.Fields[attackcard.Controller].BattlingMonster = attackcard;
             _duel.Fields[1 - attackcard.Controller].BattlingMonster = defendcard;
             _duel.Fields[1 - attackcard.Controller].UnderAttack = true;
-            _ai.OnAttack();
+            _ai.OnAttack(attackcard, ld == 0);
 
             if (ld == 0 && ca != 0)
             {
@@ -945,12 +1021,26 @@ namespace WindBot.Game
 
         private void OnBattle(BinaryReader packet)
         {
+            if (Log != null && packet.BaseStream.Length - packet.BaseStream.Position >= 26)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    int controller = packet.ReadByte();
+                    int zone = packet.ReadByte();
+                    // Direct attacks carry an empty second record with a placeholder controller.
+                    int? player = zone == 0 ? (int?)null : GetLocalPlayer(controller);
+                    Log.Event("battle", new LogRecord { ["player"] = player, ["attacker"] = i == 0, ["zone"] = zone, ["slot"] = packet.ReadByte(),
+                        ["position"] = packet.ReadByte(), ["attack"] = packet.ReadInt32(), ["defense"] = packet.ReadInt32(), ["flag"] = packet.ReadByte() });
+                }
+            }
+            // Damage calculation is complete, but damage-step effects can still refer to both monsters.
             _duel.Fields[0].UnderAttack = false;
             _duel.Fields[1].UnderAttack = false;
         }
 
         private void OnAttackDisabled(BinaryReader packet)
         {
+            Log?.Event("attack", new LogRecord { ["disabled"] = true }, "Attack disabled");
             ClearBattleState();
         }
 
@@ -984,8 +1074,7 @@ namespace WindBot.Game
                     card.ClearEquipRelations();
                     card.ClearCardTargets();
                 }
-                if (_debug)
-                    Logger.WriteLine("(" + (card.Name ?? "UnKnowCard") + " change position to " + (CardPosition)cp + ")");
+                Log?.Event("position", new LogRecord { ["card"] = card, ["pp"] = pp, ["cp"] = cp }, Log.Label(card.RawId) + " -> " + (CardPosition)cp);
                 _ai.OnPosChange(card, pp, cp);
             }
         }
@@ -998,13 +1087,21 @@ namespace WindBot.Game
             int pcs = packet.ReadSByte();
             int subs = packet.ReadSByte();
             ClientCard card = _duel.GetCard(pcc, pcl, pcs, subs);
-            if (card.Id == 0)
+            if (card.RawId == 0)
                 card.SetId(cardId);
             int cc = GetLocalPlayer(packet.ReadByte());
-            packet.ReadInt16(); // trigger location + trigger sequence
+            int triggerLocation = packet.ReadByte();
+            int triggerSequence = packet.ReadByte();
             int desc = packet.ReadInt32();
-            if (_debug)
-                if (card != null) Logger.WriteLine("(" + cc.ToString() + " 's " + (card.Name ?? "UnKnowCard") + " activate effect from " + (CardLocation)pcl + ")");
+            int chainIndex = packet.ReadByte();
+            if (Log != null)
+            {
+                if (_duel.CurrentChain.Count == 0) Log.ChainId = ++_chainNumber;
+                int expectedChainIndex = _duel.CurrentChain.Count + 1;
+                if (chainIndex != expectedChainIndex)
+                    Log.Event("warning", new LogRecord { ["code"] = "CHAIN_INDEX_MISMATCH", ["chainIndex"] = chainIndex, ["expectedChainIndex"] = expectedChainIndex });
+                Log.Event("chain", new LogRecord { ["stage"] = "build", ["chainIndex"] = chainIndex, ["card"] = card, ["cc"] = cc, ["desc"] = desc, ["pcl"] = pcl, ["pcs"] = pcs, ["triggerLocation"] = triggerLocation, ["triggerSequence"] = triggerSequence }, "C" + chainIndex + " " + Side(cc) + " " + Log.Label(card.RawId));
+            }
             _duel.LastChainLocation = (CardLocation)pcl;
             _ai.OnChaining(card, cc);
             //_duel.ChainTargets.Clear();
@@ -1020,29 +1117,35 @@ namespace WindBot.Game
         {
             int chainIndex = packet.ReadByte();
             _duel.SolvingChainIndex = chainIndex;
+            Log?.Event("chain", new LogRecord { ["stage"] = "solving", ["chainIndex"] = chainIndex }, "C" + chainIndex + " solving");
         }
 
         private void OnChainNegated(BinaryReader packet)
         {
             int chainIndex = packet.ReadByte();
             _duel.NegatedChainIndexList.Add(chainIndex);
+            Log?.Event("chain", new LogRecord { ["stage"] = "negated", ["chainIndex"] = chainIndex }, "C" + chainIndex + " negated");
         }
 
         private void OnChainDisabled(BinaryReader packet)
         {
             int chainIndex = packet.ReadByte();
             _duel.NegatedChainIndexList.Add(chainIndex);
+            Log?.Event("chain", new LogRecord { ["stage"] = "disabled", ["chainIndex"] = chainIndex }, "C" + chainIndex + " disabled");
         }
 
         private void OnChainSolved(BinaryReader packet)
         {
             int chainIndex = packet.ReadByte();
+            Log?.Event("chain", new LogRecord { ["stage"] = "solved", ["chainIndex"] = chainIndex }, "C" + chainIndex + " solved");
             _ai.OnChainSolved(chainIndex);
         }
 
         private void OnChainEnd(BinaryReader packet)
         {
+            Log?.Event("chain", new LogRecord { ["stage"] = "end" }, "Chain end");
             _ai.OnChainEnd();
+            if (Log != null) Log.ChainId = 0;
             _duel.LastChainPlayer = -1;
             _duel.LastChainLocation = 0;
             _duel.CurrentChain.Clear();
@@ -1072,6 +1175,7 @@ namespace WindBot.Game
                     card = new ClientCard(id, CardLocation.Overlay, -1);
                 else
                     card = _duel.GetCard(controler, loc, seq);
+                Log?.Candidate("sort", i, card, new LogRecord { ["id"] = id, ["controler"] = controler, ["loc"] = loc, ["seq"] = seq });
                 if (card == null) continue;
                 if (id != 0)
                     card.SetId(id);
@@ -1079,7 +1183,9 @@ namespace WindBot.Game
                 cards.Add(card);
             }
 
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["cards"] = cards });
             IList<ClientCard> selected = _ai.OnCardSorting(cards);
+            Log?.Event("selection", new LogRecord { ["selected"] = selected });
             byte[] result = new byte[count];
             for (int i = 0; i < count; ++i)
             {
@@ -1098,13 +1204,14 @@ namespace WindBot.Game
 
             BinaryWriter reply = GamePacketFactory.Create(CtosMessage.Response);
             reply.Write(result);
-            Connection.Send(reply);
+            Respond(reply);
         }
 
         private void OnChainSorting(BinaryReader packet)
         {
             /*BinaryWriter writer =*/ GamePacketFactory.Create(CtosMessage.Response);
-            Connection.Send(CtosMessage.Response, -1);
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord {}, "default");
+            Respond(-1);
         }
 
         private void OnUpdateCard(BinaryReader packet)
@@ -1180,8 +1287,7 @@ namespace WindBot.Game
                 /*int sseq = */packet.ReadByte();
                 ClientCard card = _duel.GetCard(player, (CardLocation)loc, seq);
                 if (card == null) continue;
-                if (_debug)
-                    Logger.WriteLine("(" + (CardLocation)loc + " 's " + (card.Name ?? "UnKnowCard") + " become target)");
+                Log?.Event("chain", new LogRecord { ["stage"] = "target", ["card"] = card, ["chainIndex"] = currentChainIndex + 1 }, "Target " + Log.Label(card.RawId));
                 _duel.ChainTargets.Add(card);
                 _duel.LastChainTargets.Add(card);
                 _duel.ChainTargetOnly.Add(card);
@@ -1195,13 +1301,14 @@ namespace WindBot.Game
             int count = packet.ReadByte();
             for (int i = 0; i < count; ++i)
             {
-                packet.ReadInt32(); // card id
+                int rawId = packet.ReadInt32();
                 int con = GetLocalPlayer(packet.ReadByte());
                 CardLocation loc = (CardLocation)packet.ReadByte();
                 int seq = packet.ReadByte();
                 int desc = packet.ReadInt32();
 
                 ClientCard card = _duel.GetCard(con, loc, seq);
+                Log?.Candidate("Activate", i, card, new LogRecord { ["rawId"] = rawId, ["con"] = con, ["loc"] = loc, ["seq"] = seq, ["desc"] = desc });
                 if (card == null) continue;
 
                 // A card can appear multiple times even with the same description. Skipped entries still count on the wire.
@@ -1224,13 +1331,14 @@ namespace WindBot.Game
             int count = packet.ReadByte();
             for (int i = 0; i < count; ++i)
             {
-                packet.ReadInt32(); // card id
+                int rawId = packet.ReadInt32();
                 int con = GetLocalPlayer(packet.ReadByte());
                 CardLocation loc = (CardLocation)packet.ReadByte();
                 int seq = packet.ReadByte();
                 int diratt = packet.ReadByte();
 
                 ClientCard card = _duel.GetCard(con, loc, seq);
+                Log?.Candidate("Attack", i, card, new LogRecord { ["rawId"] = rawId, ["con"] = con, ["loc"] = loc, ["seq"] = seq, ["diratt"] = diratt });
                 if (card != null)
                 {
                     card.ActionIndex[1] = i;
@@ -1250,7 +1358,8 @@ namespace WindBot.Game
             battle.CanMainPhaseTwo = packet.ReadByte() != 0;
             battle.CanEndPhase = packet.ReadByte() != 0;
 
-            Connection.Send(CtosMessage.Response, _ai.OnSelectBattleCmd(battle).ToValue());
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["CanMainPhaseTwo"] = battle.CanMainPhaseTwo, ["CanEndPhase"] = battle.CanEndPhase });
+            Respond(_ai.OnSelectBattleCmd(battle).ToValue());
         }
 
         private void InternalOnSelectCard(BinaryReader packet,
@@ -1287,21 +1396,24 @@ namespace WindBot.Game
                         card = new ClientCard(id, loc, seq);
                 }
                 card.Controller = player;
-                if (card.Id == 0 || card.Location == CardLocation.Deck)
+                if (card.RawId == 0 || card.Location == CardLocation.Deck)
                     card.SetId(id);
                 if (isTribute)
                 {
                     card.OpParam1 = 1;
                     card.OpParam2 = param;
                 }
+                Log?.Candidate("card", i, card, new LogRecord { ["id"] = id, ["player"] = player, ["loc"] = loc, ["seq"] = seq, ["param"] = param });
                 cards.Add(card);
                 candidateIndexes.Add(i);
             }
 
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["cards"] = cards, ["candidateIndexes"] = candidateIndexes, ["min"] = min, ["max"] = max, ["cancelable"] = cancelable, ["hint"] = _select_hint });
             if (_select_hint == 575 && cancelable) // HINTMSG_FIELD_FIRST
             {
                 _select_hint = 0;
-                Connection.Send(CtosMessage.Response, -1);
+                if (Log != null) Log.Source = "field_first";
+                Respond(-1);
                 return;
             }
 
@@ -1314,6 +1426,7 @@ namespace WindBot.Game
         private void SendCardSelectionResponse(IList<ClientCard> cards, IList<int> candidateIndexes,
             IList<ClientCard> selected, int min, int max, bool cancelable, bool isTribute = false)
         {
+            Log?.Event("selection", new LogRecord { ["stage"] = "original", ["selected"] = selected });
             bool validCount = selected != null
                 && (isTribute ? _ai.IsValidTributeSelection(selected, min, max) : selected.Count >= min && selected.Count <= max);
             if (selected != null && cancelable && selected.Count == 0)
@@ -1324,6 +1437,7 @@ namespace WindBot.Game
                 && selected.All(card => card != null && cards.Contains(card));
             if (!isValid)
             {
+                Log?.Event("warning", new LogRecord { ["code"] = "INVALID_SELECTION", ["selected"] = selected }, "Invalid selection, using fallback");
                 Logger.WriteErrorLine("Invalid card selection, using a legal fallback.");
                 IList<ClientCard> orderedCards = new List<ClientCard>();
                 if (selected != null)
@@ -1357,9 +1471,11 @@ namespace WindBot.Game
                 }
             }
 
+            if (!isValid && Log != null) Log.Source = "fallback";
+            Log?.Event("selection", new LogRecord { ["stage"] = "validated", ["selected"] = selected, ["originalValid"] = isValid });
             if (selected.Count == 0 && cancelable)
             {
-                Connection.Send(CtosMessage.Response, -1);
+                Respond(-1);
                 return;
             }
 
@@ -1373,7 +1489,7 @@ namespace WindBot.Game
 
             BinaryWriter reply = GamePacketFactory.Create(CtosMessage.Response);
             reply.Write(result);
-            Connection.Send(reply);
+            Respond(reply);
         }
 
         private void OnSelectUnselectCard(BinaryReader packet)
@@ -1381,8 +1497,8 @@ namespace WindBot.Game
             packet.ReadByte(); // player
             bool finishable = packet.ReadByte() != 0;
             bool cancelable = packet.ReadByte() != 0;
-            packet.ReadByte(); // min, display only
-            packet.ReadByte(); // max, display only
+            int displayMin = packet.ReadByte();
+            int displayMax = packet.ReadByte();
             // This protocol allows selecting exactly one card or ending the selection per response; min and max are only used for UI display.
 
             IList<ClientCard> cards = new List<ClientCard>();
@@ -1394,7 +1510,7 @@ namespace WindBot.Game
                 int player = GetLocalPlayer(packet.ReadByte());
                 CardLocation loc = (CardLocation)packet.ReadByte();
                 int seq = packet.ReadByte();
-                packet.ReadByte(); // pos
+                int pos = packet.ReadByte();
                 ClientCard card;
                 if (((int)loc & (int)CardLocation.Overlay) != 0)
                     card = new ClientCard(id, CardLocation.Overlay, -1);
@@ -1405,8 +1521,9 @@ namespace WindBot.Game
                         card = new ClientCard(id, loc, seq);
                 }
                 card.Controller = player;
-                if (card.Id == 0 || card.Location == CardLocation.Deck)
+                if (card.RawId == 0 || card.Location == CardLocation.Deck)
                     card.SetId(id);
+                Log?.Candidate("card", i, card, new LogRecord { ["id"] = id, ["player"] = player, ["loc"] = loc, ["seq"] = seq, ["pos"] = pos });
                 cards.Add(card);
                 candidateIndexes.Add(i);
             }
@@ -1421,14 +1538,15 @@ namespace WindBot.Game
                 int player = GetLocalPlayer(packet.ReadByte());
                 CardLocation loc = (CardLocation)packet.ReadByte();
                 int seq = packet.ReadByte();
-                packet.ReadByte(); // pos
+                int pos = packet.ReadByte();
+                Log?.AlreadySelected(new LogRecord { ["group"] = "alreadySelected", ["index"] = i, ["id"] = id, ["player"] = player, ["loc"] = loc, ["seq"] = seq, ["pos"] = pos, ["skipped"] = "not_exposed" });
                 ClientCard card;
                 if (((int)loc & (int)CardLocation.Overlay) != 0)
                     card = new ClientCard(id, CardLocation.Overlay, -1);
                 else
                     card = _duel.GetCard(player, loc, seq);
                 if (card == null) continue;
-                if (card.Id == 0 || card.Location == CardLocation.Deck)
+                if (card.RawId == 0 || card.Location == CardLocation.Deck)
                     card.SetId(id);
             }
 
@@ -1442,6 +1560,7 @@ namespace WindBot.Game
             // unless the script already set finishable to true, which allows finishing with no cards selected.
             bool AIEndSelect = finishable || (count2 > 0 && cancelable);
             int selectionMin = finishable ? 0 : 1;
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["cards"] = cards, ["finishable"] = finishable, ["cancelable"] = cancelable, ["displayMin"] = displayMin, ["displayMax"] = displayMax, ["selectionMin"] = selectionMin, ["AIEndSelect"] = AIEndSelect, ["hint"] = _select_hint });
             IList<ClientCard> selected = _ai.OnSelectCard(cards, selectionMin, 1, _select_hint, AIEndSelect);
             SendCardSelectionResponse(cards, candidateIndexes, selected, selectionMin, 1, protocolEndSelect);
         }
@@ -1455,7 +1574,7 @@ namespace WindBot.Game
         {
             packet.ReadByte(); // player
             int count = packet.ReadByte();
-            packet.ReadByte(); // specount
+            int specialCount = packet.ReadByte();
             int hint1 = packet.ReadInt32(); // hint1
             int hint2 = packet.ReadInt32(); // hint2
 
@@ -1466,7 +1585,7 @@ namespace WindBot.Game
 
             for (int i = 0; i < count; ++i)
             {
-                packet.ReadByte(); // flag
+                int flag = packet.ReadByte();
                 bool forced = packet.ReadByte() != 0;
 
                 int id = packet.ReadInt32();
@@ -1476,33 +1595,37 @@ namespace WindBot.Game
                 int sseq = packet.ReadByte();
 
                 int desc = packet.ReadInt32();
+                int rawDesc = desc;
                 if (desc == 221) // trigger effect
                 {
                     desc = 0;
                 }
 
                 ClientCard card = _duel.GetCard(con, loc, seq, sseq);
-                if (card.Id == 0)
+                if (card.RawId == 0)
                     card.SetId(id);
 
+                Log?.Candidate("Activate", i, card, new LogRecord { ["rawDesc"] = rawDesc, ["desc"] = desc, ["flag"] = flag, ["forced"] = forced, ["id"] = id, ["con"] = con, ["loc"] = loc, ["seq"] = seq, ["sseq"] = sseq });
                 cards.Add(card);
                 descs.Add(desc);
                 forces.Add(forced);
             }
 
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["specialCount"] = specialCount, ["hint1"] = hint1, ["hint2"] = hint2, ["timing"] = hint1 | hint2 }, cards.Count == 0 ? "empty" : cards.Count == 1 && forces[0] ? "forced" : null);
             if (cards.Count == 0)
             {
-                Connection.Send(CtosMessage.Response, -1);
+                Respond(-1);
                 return;
             }
 
             if (cards.Count == 1 && forces[0])
             {
-                Connection.Send(CtosMessage.Response, 0);
+                Log?.Event("selection", new LogRecord { ["selected"] = cards[0] });
+                Respond(0);
                 return;
             }
 
-            Connection.Send(CtosMessage.Response, _ai.OnSelectChain(cards, descs, forces, hint1 | hint2));
+            Respond(_ai.OnSelectChain(cards, descs, forces, hint1 | hint2));
         }
 
         private void OnSelectCounter(BinaryReader packet)
@@ -1525,7 +1648,9 @@ namespace WindBot.Game
                 counters.Add(num);
             }
 
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["cards"] = cards, ["counters"] = counters, ["type"] = type, ["quantity"] = quantity });
             IList<int> used = _ai.OnSelectCounter(type, quantity, cards, counters);
+            Log?.Event("selection", new LogRecord { ["selected"] = used });
             byte[] result = new byte[used.Count * 2];
             for (int i = 0; i < used.Count; ++i)
             {
@@ -1534,7 +1659,7 @@ namespace WindBot.Game
             }
             BinaryWriter reply = GamePacketFactory.Create(CtosMessage.Response);
             reply.Write(result);
-            Connection.Send(reply);
+            Respond(reply);
         }
 
         private void OnSelectEffectYn(BinaryReader packet)
@@ -1547,6 +1672,7 @@ namespace WindBot.Game
             int seq = packet.ReadByte();
             packet.ReadByte();
             int desc = packet.ReadInt32();
+            int rawDesc = desc;
 
             if (desc == 0 || desc == 221)
             {
@@ -1559,15 +1685,17 @@ namespace WindBot.Game
             ClientCard card = _duel.GetCard(player, loc, seq);
             if (card == null)
             {
-                Connection.Send(CtosMessage.Response, 0);
+                Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["cardId"] = cardId, ["rawDesc"] = rawDesc, ["desc"] = desc }, "missing_card");
+                Respond(0);
                 return;
             }
             
-            if (card.Id == 0)
+            if (card.RawId == 0)
                 card.SetId(cardId);
 
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["card"] = card, ["cardId"] = cardId, ["rawDesc"] = rawDesc, ["desc"] = desc });
             int reply = _ai.OnSelectEffectYn(card, desc) ? (1) : (0);
-            Connection.Send(CtosMessage.Response, reply);
+            Respond(reply);
         }
 
         private void OnSelectIdleCmd(BinaryReader packet)
@@ -1581,11 +1709,12 @@ namespace WindBot.Game
                 int count = packet.ReadByte();
                 for (int i = 0; i < count; ++i)
                 {
-                    packet.ReadInt32(); // card id
+                    int rawId = packet.ReadInt32();
                     int con = GetLocalPlayer(packet.ReadByte());
                     CardLocation loc = (CardLocation)packet.ReadByte();
                     int seq = packet.ReadByte();
                     ClientCard card = _duel.GetCard(con, loc, seq);
+                    Log?.Candidate(((MainPhaseAction.MainAction)k).ToString(), i, card, new LogRecord { ["rawId"] = rawId, ["con"] = con, ["loc"] = loc, ["seq"] = seq, ["action"] = k });
                     if (card == null) continue;
                     card.ActionIndex[k] = i;
                     switch (k)
@@ -1613,9 +1742,10 @@ namespace WindBot.Game
 
             main.CanBattlePhase = packet.ReadByte() != 0;
             main.CanEndPhase = packet.ReadByte() != 0;
-            packet.ReadByte(); // CanShuffle
+            bool canShuffle = packet.ReadByte() != 0;
 
-            Connection.Send(CtosMessage.Response, _ai.OnSelectIdleCmd(main).ToValue());
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["CanBattlePhase"] = main.CanBattlePhase, ["CanEndPhase"] = main.CanEndPhase, ["canShuffle"] = canShuffle });
+            Respond(_ai.OnSelectIdleCmd(main).ToValue());
         }
 
         private void OnSelectOption(BinaryReader packet)
@@ -1625,7 +1755,8 @@ namespace WindBot.Game
             int count = packet.ReadByte();
             for (int i = 0; i < count; ++i)
                 options.Add(packet.ReadInt32());
-            Connection.Send(CtosMessage.Response, _ai.OnSelectOption(options));
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["options"] = options });
+            Respond(_ai.OnSelectOption(options));
         }
 
         private void InternalOnSelectPlace(BinaryReader packet, Func<int, int, uint, uint> func)
@@ -1634,7 +1765,9 @@ namespace WindBot.Game
             int count = packet.ReadByte();
             uint field = ~packet.ReadUInt32();
 
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["count"] = count, ["rawField"] = ~field, ["field"] = field, ["hint"] = _select_hint });
             uint selected = func(_select_hint, count, field);
+            Log?.Event("selection", new LogRecord { ["selected"] = selected });
             _select_hint = 0;
 
             byte[] resp = new byte[Math.Max(1, count) * 3];
@@ -1664,7 +1797,7 @@ namespace WindBot.Game
 
             BinaryWriter reply = GamePacketFactory.Create(CtosMessage.Response);
             reply.Write(resp);
-            Connection.Send(reply);
+            Respond(reply);
         }
 
         private void OnSelectDisfield(BinaryReader packet)
@@ -1682,9 +1815,11 @@ namespace WindBot.Game
             packet.ReadByte(); // player
             int cardId = packet.ReadInt32();
             int pos = packet.ReadByte();
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["cardId"] = cardId, ["pos"] = pos });
             if (pos == 0x1 || pos == 0x2 || pos == 0x4 || pos == 0x8)
             {
-                Connection.Send(CtosMessage.Response, pos);
+                if (Log != null) Log.Source = "forced";
+                Respond(pos);
                 return;
             }
             IList<CardPosition> positions = new List<CardPosition>();
@@ -1696,7 +1831,7 @@ namespace WindBot.Game
                 positions.Add(CardPosition.FaceUpDefence);
             if ((pos & (int)CardPosition.FaceDownDefence) != 0)
                 positions.Add(CardPosition.FaceDownDefence);
-            Connection.Send(CtosMessage.Response, (int)_ai.OnSelectPosition(cardId, positions));
+            Respond((int)_ai.OnSelectPosition(cardId, positions));
         }
 
         private void OnSelectSum(BinaryReader packet)
@@ -1734,7 +1869,7 @@ namespace WindBot.Game
                             card = new ClientCard(cardId, loc, seq);
                     }
                     card.Controller = player;
-                    if (cardId != 0 && card.Id != cardId)
+                    if (cardId != 0 && card.RawId != cardId)
                         card.SetId(cardId);
                     card.SelectSeq = i;
                     uint opParam = packet.ReadUInt32();
@@ -1747,6 +1882,7 @@ namespace WindBot.Game
                     }
                     if (opParam1 == 0)
                     {
+                        Log?.Event("error", new LogRecord { ["code"] = "INVALID_SUM_PARAMETER", ["cardId"] = cardId, ["opParam"] = opParam });
                         Logger.WriteErrorLine("Unexpected select sum parameter for card " + cardId
                             + ": OpParam1 is 0 (raw opParam = 0x" + opParam.ToString("X8") + ").");
                     }
@@ -1760,6 +1896,7 @@ namespace WindBot.Game
                         card.OpParam1 = opParam1;
                         card.OpParam2 = opParam2;
                     }
+                    Log?.Candidate(j == 0 ? "mandatory" : "optional", i, card, new LogRecord { ["cardId"] = cardId, ["player"] = player, ["loc"] = loc, ["seq"] = seq, ["opParam"] = opParam, ["OpParam1"] = card.OpParam1, ["OpParam2"] = card.OpParam2 });
                     if (j == 0)
                         mandatoryCards.Add(card);
                     else
@@ -1767,8 +1904,10 @@ namespace WindBot.Game
                 }
             }
 
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["cards"] = cards, ["mandatoryCards"] = mandatoryCards, ["sumval"] = sumval, ["min"] = min, ["max"] = max, ["exactEqual"] = exactEqual, ["hint"] = _select_hint });
             IList<ClientCard> selected = _ai.OnSelectSum(cards, mandatoryCards, sumval, min, max,
                 _select_hint, exactEqual);
+            Log?.Event("selection", new LogRecord { ["selected"] = selected });
             _select_hint = 0;
 
             byte[] result = new byte[mandatoryCards.Count + selected.Count + 1];
@@ -1788,7 +1927,7 @@ namespace WindBot.Game
 
             BinaryWriter reply = GamePacketFactory.Create(CtosMessage.Response);
             reply.Write(result);
-            Connection.Send(reply);
+            Respond(reply);
         }
 
         private void OnSelectTribute(BinaryReader packet)
@@ -1800,6 +1939,7 @@ namespace WindBot.Game
         {
             packet.ReadByte(); // player
             int desc = packet.ReadInt32();
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["desc"] = desc });
             int reply;
             if (desc == 30)
             {
@@ -1811,7 +1951,7 @@ namespace WindBot.Game
                 reply = _ai.OnSelectBattleDirectAttack() ? 1 : 0;
             else
                 reply = _ai.OnSelectYesNo(desc) ? 1 : 0;
-            Connection.Send(CtosMessage.Response, reply);
+            Respond(reply);
         }
 
         private void OnAnnounceAttrib(BinaryReader packet)
@@ -1827,11 +1967,12 @@ namespace WindBot.Game
                     attributes.Add((CardAttribute) filter);
                 filter <<= 1;
             }
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["count"] = count, ["available"] = available, ["attributes"] = attributes });
             attributes = _ai.OnAnnounceAttrib(count, attributes);
             int reply = 0;
             for (int i = 0; i < count; ++i)
                 reply += (int)attributes[i];
-            Connection.Send(CtosMessage.Response, reply);
+            Respond(reply);
         }
 
         private void OnAnnounceCard(BinaryReader packet)
@@ -1985,7 +2126,8 @@ namespace WindBot.Game
             }
             if (avail.Count == 0)
                 throw new Exception("No avail card found for announce!");
-            Connection.Send(CtosMessage.Response, _ai.OnAnnounceCard(avail));
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["opcodes"] = opcodes, ["origin"] = "database", ["count"] = avail.Count, ["avail"] = avail });
+            Respond(_ai.OnAnnounceCard(avail));
         }
 
         private void OnAnnounceNumber(BinaryReader packet)
@@ -1995,7 +2137,8 @@ namespace WindBot.Game
             int count = packet.ReadByte();
             for (int i = 0; i < count; ++i)
                 numbers.Add(packet.ReadInt32());
-            Connection.Send(CtosMessage.Response, _ai.OnAnnounceNumber(numbers));
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["numbers"] = numbers });
+            Respond(_ai.OnAnnounceNumber(numbers));
         }
 
         private void OnAnnounceRace(BinaryReader packet)
@@ -2011,22 +2154,24 @@ namespace WindBot.Game
                     races.Add((CardRace)filter);
                 filter <<= 1;
             }
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["count"] = count, ["available"] = available, ["races"] = races });
             races = _ai.OnAnnounceRace(count, races);
             int reply = 0;
             for (int i = 0; i < count; ++i)
                 reply += (int)races[i];
-            Connection.Send(CtosMessage.Response, reply);
+            Respond(reply);
         }
 
         private void OnRockPaperScissors(BinaryReader packet)
         {
             packet.ReadByte(); // player
+            Log?.Request(Game.CurrentSTOCMessage, new LogRecord { ["_hand"] = _hand });
             int result;
             if (_hand > 0)
                 result = _hand;
             else
                 result = _ai.OnRockPaperScissors();
-            Connection.Send(CtosMessage.Response, result);
+            Respond(result);
         }
 
         private void OnEquip(BinaryReader packet)
@@ -2108,12 +2253,24 @@ namespace WindBot.Game
             int currentSequence = packet.ReadSByte();
             int currentPosition = packet.ReadSByte();
             ClientCard card = _duel.GetCard(currentControler, (CardLocation)currentLocation, currentSequence);
+            Log?.Event("summon", new LogRecord { ["kind"] = Game.CurrentSTOCMessage, ["card"] = card, ["code"] = code }, Game.CurrentSTOCMessage + " " + Log.Label(card?.RawId ?? 0));
             _duel.SummoningCards.Add(card);
             _duel.LastSummonPlayer = currentControler;
         }
 
         private void OnSummoned(BinaryReader packet)
         {
+            InternalOnSummoned();
+        }
+
+        private void OnFlipSummoned(BinaryReader packet)
+        {
+            InternalOnSummoned();
+        }
+
+        private void InternalOnSummoned()
+        {
+            Log?.Event("summon", new LogRecord { ["kind"] = Game.CurrentSTOCMessage, ["cards"] = _duel.SummoningCards });
             foreach (ClientCard card in _duel.SummoningCards)
             {
                 _duel.LastSummonedCards.Add(card);
@@ -2133,6 +2290,7 @@ namespace WindBot.Game
             int currentSequence = packet.ReadSByte();
             int currentPosition = packet.ReadSByte();
             ClientCard card = _duel.GetCard(currentControler, (CardLocation)currentLocation, currentSequence);
+            Log?.Event("summon", new LogRecord { ["kind"] = Game.CurrentSTOCMessage, ["card"] = card, ["code"] = code }, Game.CurrentSTOCMessage + " " + Log.Label(card?.RawId ?? 0));
             _duel.SummoningCards.Add(card);
             _duel.LastSummonPlayer = currentControler;
             _ai.OnSpSummoning();
@@ -2140,6 +2298,7 @@ namespace WindBot.Game
 
         private void OnSpSummoned(BinaryReader packet)
         {
+            Log?.Event("summon", new LogRecord { ["kind"] = Game.CurrentSTOCMessage, ["cards"] = _duel.SummoningCards });
             foreach (ClientCard card in _duel.SummoningCards)
             {
                 card.IsSpecialSummoned = true;
@@ -2162,8 +2321,7 @@ namespace WindBot.Game
                 int seq = packet.ReadByte();
                 ClientCard card = _duel.GetCard(player, (CardLocation)loc, seq);
                 if (cardId > 0) card.SetId(cardId);
-                if (_debug)
-                    Logger.WriteLine("(Confirm " + player.ToString() + "'s " + (CardLocation)loc + " card: " + (card.Name ?? "UnKnowCard") + ")");
+                Log?.Event("reveal", new LogRecord { ["player"] = player, ["card"] = card }, Side(player) + " reveal " + Log.Label(card.RawId));
             }
         }
 
@@ -2176,7 +2334,7 @@ namespace WindBot.Game
             int player = GetLocalPlayer(packet.ReadByte());
             int hintType = packet.ReadByte();
             int description = packet.ReadInt32();
-            Logger.DebugWriteLine("PlayerHint received: player=" + player + ", hintType=" + hintType + " (" + (PlayerHintType)hintType + "), description=" + description);
+            Log?.Event("hint", new LogRecord { ["player"] = player, ["hintType"] = hintType, ["description"] = description });
             _ai.OnPlayerHint(player, hintType, description);
         }
     }

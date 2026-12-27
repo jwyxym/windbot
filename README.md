@@ -32,7 +32,7 @@ This selects the library without the CLI feature. See the platform linker requir
 - `windbot_rs::list_bots()` returns JSON rows containing the display name, AI identifier, deck resource, dialog resource and level.
 - `windbot_rs::load_cards` accepts vectors or slices of `Card` or `&Card`. Use `load_cards(&cards)` to keep the vector or `load_cards(cards)` to move it. Load cards before starting bots or the server. The native engine copies the borrowed records during this call, so the caller can release the input immediately. The native `windbot_load_cards` ABI now takes a record pointer, count and stride. Rebuild older NativeAOT libraries before use because the previous JSON ABI used the same symbol.
 - `windbot_rs::run(Some(r#"{"Deck":"Blue-Eyes"}"#))` runs one bot. Pass `None` for a random Normal deck. JSON keys match `WindBotInfo` and are case-sensitive.
-- `windbot_rs::serve(2399)` starts the HTTP server. Both `serve` and `run` block the calling thread. Card data cannot be replaced while either is active.
+- `windbot_rs::serve(2399, None)` starts the HTTP server. Both `serve` and `run` block the calling thread. Card data cannot be replaced while either is active.
 
 ## Command-line options
 
@@ -49,7 +49,7 @@ This selects the library without the CLI feature. See the platform linker requir
 - `Seed` sets a signed 32-bit random seed for one bot. Zero uses automatic seeding. Avoid identical or opposite seeds for opposing bots because they can tie indefinitely in rock-paper-scissors.
 - `GoFirst=True` forces the bot to choose first turn when possible. The default, `False`, leaves the choice to the deck AI.
 - `Chat`: Set to `False` to disable bot chat. The default is `True`.
-- `Debug`: Set to `True` to print detailed card-movement logs. The default is `False`.
+- `Debug=True` enables compressed JSONL duel logs. The default is `False`.
 - `CardDataPath` selects the card database. The default is `cards.cdb`.
 - `UsePreErrataEffects=True` selects pre-errata AI decisions for a single bot. The default is false.
 - `ServerMode` and `ServerPort`: Enable the HTTP server mode and set its port. The default port is `2399`.
@@ -81,17 +81,44 @@ Start the server from the repository root.
 ./target/release/winbot ServerMode=True ServerPort=2399 CardDataPath=cards.cdb
 ```
 
-`ServerPort` defaults to `2399`. Each accepted request starts a separate bot thread. The Rust library also exposes the blocking `serve(port)` function; call `load_cards` first.
+`ServerPort` defaults to `2399`. Each accepted request starts a separate bot thread. The Rust library also exposes the blocking `serve(port, options)` function; call `load_cards` first.
 
 ```text
 http://127.0.0.1:2399/?name=%E2%91%A8&deck=Blue-Eyes&host=127.0.0.1&port=7911&dialog=cirno.zh-CN
 ```
 
-Query parameter names are lowercase. Supported parameters are `name`, `deck`, `host`, `port`, `dialog`, `version`, `password`, `hand`, `deckcode`, `seed`, `gofirst`, `debug`, and `chat`. The `host` and `port` parameters are required. If `name` is omitted, uses the selected bot's Chinese name. `deckfile` is not supported.
+Query parameter names are lowercase. Supported parameters are `name`, `deck`, `host`, `port`, `dialog`, `version`, `password`, `hand`, `deckcode`, `seed`, `gofirst`, `logid`, and `chat`. The `host` and `port` parameters are required. If `name` is omitted, uses the selected bot's Chinese name. `deckfile` is not supported.
 
 URL-encode `deckcode`, especially `+` as `%2B`. The worker checks the code after the request is accepted. Set `seed` from 1 to 2147483647 or omit it for automatic seeding. Use `gofirst=true` to force first turn.
 
 The server listens on 127.0.0.1. GET /runbot accepts the same parameters as /. GET /bots and /bots.json list the built-in Normal decks. GET /favicon.ico returns the embedded icon.
+
+## Duel logs
+
+Set `Debug=True` at launch. The server ignores the HTTP `debug` parameter. Rust hosts can pass JSON logging options to `serve(port, Some(options))`. Calling `serve(port, None)` uses the defaults.
+
+Logs contain the bot's hand and deck. `DebugLogDirectory` defaults to `Logs` beside the executable. `DebugLogSave` accepts `All` (default), `Error`, `Warning` and `None`. See [LogViewer](LogViewer/README.md) for analysis and the log format.
+
+**Save selected duel logs on demand.** For regression runs, start the server with `Debug=True DebugPrintToConsole=False DebugLogSave=Warning DebugLogCache=True`. This automatically saves warnings, errors and unknown results. Use `DebugLogSave=None` to save only on request. HTTP clients cannot change these process settings.
+
+Append `&logid=550e8400e29b41d4a716446655440000` to `GET /runbot` to request caching for the first duel. Generate a fresh GUID per bot using 32 hexadecimal digits without hyphens. WindBot lowercases the ID and uses it in both the recording and the filename. Omit `logid` to skip caching. An occupied ID returns 409. All three endpoints return 400 for malformed IDs and 409 for cache requests when debugging or caching is disabled.
+
+| Request | Response |
+| --- | --- |
+| `POST /logs/{logid}/save` | 200 if saved now or previously, 202 with `success: false` while recording or saving (retry later), 404 if unavailable, 500 if recording or saving failed. A failed write can be retried while the data remains cached. |
+| `DELETE /logs/{logid}` | 200 even if already released or missing, 409 while saving. An early release cancels caching. Automatic saving still applies and existing files are never deleted. |
+
+Send requests to the same server process. Recordings stay on the WindBot host. The following process settings accept positive integers.
+
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `DebugLogCacheMaxMiB` | 128 | Maximum total compressed size of completed cache entries, including temporary files. |
+| `DebugLogCacheMaxCount` | 2000 | Maximum number of completed cache entries, including status-only entries. |
+| `DebugLogCacheLifetimeSeconds` | 600 | Time a completed entry remains available, in seconds. |
+| `DebugLogCacheCleanupIntervalSeconds` | 30 | Interval between background sweeps for expired entries, in seconds. |
+| `DebugLogSpillThresholdMiB` | 2 | Compressed size at which a recording starts spilling to a temporary file. Applies even when caching is disabled. Maximum 1,024 MiB. |
+
+The cache evicts the oldest completed entries first when either limit is exceeded. In-progress recordings are excluded from both limits. A recording larger than the size limit cannot be cached. Expired entries are unavailable immediately, even before the next sweep. Automatically saved logs retain only their status. Repeated saves are idempotent while that status is available.
 
 ## Known issue
 

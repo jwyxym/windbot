@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
+using WindBot.Game;
 using WindBot.Game.AI;
 
 namespace WindBot
@@ -14,6 +15,8 @@ namespace WindBot
     internal static partial class Server
     {
         private const string JsonContentType = "application/json; charset=utf-8";
+        private const string LogsPrefix = "/logs/";
+        private const string SaveSuffix = "/save";
         private const int RequestConcurrency = 8;
         private static readonly TimeSpan _sendTimeout = TimeSpan.FromSeconds(30);
         private static readonly Lazy<byte[]> _botsJson = new Lazy<byte[]>(GetBotsJson);
@@ -73,7 +76,7 @@ namespace WindBot
             {
                 var result = new ApiResult
                 {
-                    Success = (int)status >= 200 && (int)status < 300,
+                    Success = status == HttpStatusCode.OK,
                     Message = message
                 };
                 JsonSerializer.Serialize(Body, result, ServerJsonContext.Default.ApiResult);
@@ -81,8 +84,13 @@ namespace WindBot
             }
         }
 
-        public static void Run(int port)
+        internal static WindBotInfo Settings { get; private set; }
+
+        public static void Run(int port, WindBotInfo settings)
         {
+            Settings = settings;
+            if (settings.Debug && settings.DebugLogCache)
+                DuelLogCache.Start();
             string prefix = "http://127.0.0.1:" + port + "/";
             using (HttpListener listener = new HttpListener())
             {
@@ -165,6 +173,40 @@ namespace WindBot
                     }
                     return RunBot(request);
                 default:
+                    if (request.Url.AbsolutePath.StartsWith(LogsPrefix, StringComparison.Ordinal))
+                    {
+                        string path = request.Url.AbsolutePath.Substring(LogsPrefix.Length);
+                        bool save = path.EndsWith(SaveSuffix, StringComparison.Ordinal);
+                        string method = save ? "POST" : "DELETE";
+                        if (request.HttpMethod != method)
+                        {
+                            context.Response.Headers["Allow"] = method;
+                            return new ApiResponse(HttpStatusCode.MethodNotAllowed, "Use " + method + " for this endpoint.");
+                        }
+                        string id = save ? path.Substring(0, path.Length - SaveSuffix.Length) : path;
+                        ApiResponse error = ValidateLogId(ref id);
+                        if (error != null) return error;
+                        if (!save)
+                            return DuelLogCache.Release(id)
+                                ? new ApiResponse(HttpStatusCode.OK, "Log cache released.")
+                                : new ApiResponse(HttpStatusCode.Conflict, "Log is being saved.");
+
+                        switch (DuelLogCache.Save(id))
+                        {
+                            case DuelLogCache.SaveResult.Saved:
+                                return new ApiResponse(HttpStatusCode.OK, "Log saved.");
+                            case DuelLogCache.SaveResult.AlreadySaved:
+                                return new ApiResponse(HttpStatusCode.OK, "Log already saved.");
+                            case DuelLogCache.SaveResult.Busy:
+                                return new ApiResponse(HttpStatusCode.Accepted, "Log is not ready.");
+                            case DuelLogCache.SaveResult.Missing:
+                                return new ApiResponse(HttpStatusCode.NotFound, "Log is unavailable.");
+                            case DuelLogCache.SaveResult.GenerationFailed:
+                                return new ApiResponse(HttpStatusCode.InternalServerError, "Log generation failed.");
+                            default:
+                                return new ApiResponse(HttpStatusCode.InternalServerError, "Log save failed.");
+                        }
+                    }
                     if (request.HttpMethod != "GET" && request.HttpMethod != "HEAD")
                     {
                         context.Response.Headers["Allow"] = "GET, HEAD";
@@ -205,6 +247,19 @@ namespace WindBot
             return JsonSerializer.SerializeToUtf8Bytes(list, ServerJsonContext.Default.BotList);
         }
 
+        private static ApiResponse ValidateLogId(ref string id)
+        {
+            Guid guid;
+            if (id.Length != 32 || !Guid.TryParseExact(id, "N", out guid))
+                return new ApiResponse(HttpStatusCode.BadRequest, "Invalid logid. Expected 32 hexadecimal digits.");
+            id = guid.ToString("N");
+            if (!Settings.Debug)
+                return new ApiResponse(HttpStatusCode.Conflict, "Debug is disabled.");
+            if (!Settings.DebugLogCache)
+                return new ApiResponse(HttpStatusCode.Conflict, "DebugLogCache is disabled.");
+            return null;
+        }
+
         private static ApiResponse RunBot(HttpListenerRequest request)
         {
             var query = HttpUtility.ParseQueryString(request.Url.Query);
@@ -214,6 +269,11 @@ namespace WindBot
 
             WindBotInfo info = new WindBotInfo
             {
+                Debug = Settings.Debug,
+                DebugPrintToConsole = Settings.DebugPrintToConsole,
+                DebugLogSave = Settings.DebugLogSave,
+                DebugLogDirectory = Settings.DebugLogDirectory,
+                DebugLogSpillThresholdMiB = Settings.DebugLogSpillThresholdMiB,
                 Name = query["name"],
                 Host = query["host"],
                 Deck = query["deck"],
@@ -258,13 +318,6 @@ namespace WindBot
                     return new ApiResponse(HttpStatusCode.BadRequest, "`gofirst` parameter must be true or false.");
                 info.GoFirst = goFirst;
             }
-            if (query["debug"] != null)
-            {
-                bool debug;
-                if (!bool.TryParse(query["debug"], out debug))
-                    return new ApiResponse(HttpStatusCode.BadRequest, "`debug` parameter must be true or false.");
-                info.Debug = debug;
-            }
             if (query["chat"] != null)
             {
                 bool chat;
@@ -285,7 +338,28 @@ namespace WindBot
             if (info.Deck != null && !DecksManager.HasDeck(info.Deck))
                 return new ApiResponse(HttpStatusCode.NotFound, "Deck not found.");
 
-            new Thread(() => WindBotExports.RunServerBot(info)).Start();
+            string id = query["logid"];
+            // ParseQueryString groups parameters without '=' under the null key.
+            string[] bareKeys = query.GetValues(null);
+            if (bareKeys != null && Array.Exists(bareKeys, key => string.Equals(key, "logid", StringComparison.OrdinalIgnoreCase)))
+                return new ApiResponse(HttpStatusCode.BadRequest, "Missing logid value.");
+            if (id != null)
+            {
+                ApiResponse error = ValidateLogId(ref id);
+                if (error != null) return error;
+                info.LogEntry = DuelLogCache.Register(id);
+                if (info.LogEntry == null)
+                    return new ApiResponse(HttpStatusCode.Conflict, "Log ID is already in use.");
+            }
+            try
+            {
+                new Thread(() => WindBotExports.RunServerBot(info)).Start();
+            }
+            catch
+            {
+                info.LogEntry?.CancelStart();
+                throw;
+            }
             return new ApiResponse(HttpStatusCode.OK, "Bot started.");
         }
     }

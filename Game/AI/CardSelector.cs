@@ -1,10 +1,26 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using YGOSharp.OCGWrapper.Enums;
 
 namespace WindBot.Game.AI
 {
     public class CardSelector
     {
+        internal int SelectionId;
+        private int SourceRequest;
+        private DuelLogger Log;
+        private bool Material;
+
+        internal void Track(DuelLogger log, int position, bool material, int replaced = 0)
+        {
+            if (log == null) return;
+            Log = log;
+            SourceRequest = log.RequestId;
+            Material = material;
+            SelectionId = log.Register(new LogRecord { ["position"] = position, ["material"] = material, ["replaced"] = replaced, ["kind"] = _type.ToString(),
+                ["card"] = _card, ["cards"] = _cards, ["id"] = _id, ["ids"] = _ids, ["location"] = _location });
+        }
+
         private enum SelectType
         {
             Card,
@@ -84,6 +100,11 @@ namespace WindBot.Game.AI
                     break;
             }
 
+            int matched = result.Count;
+            Log?.Event("preselection", new LogRecord { ["selectionId"] = SelectionId, ["stage"] = "match", ["result"] = result, ["min"] = min, ["max"] = max, ["retained"] = Material,
+                ["relatedRequestId"] = SourceRequest, ["basis"] = "selectionId" });
+            if (matched == 0 && min > 0)
+                Log?.Event("warning", new LogRecord { ["code"] = "PRESELECT_MISS", ["selectionId"] = SelectionId }, "Preselection missed");
             if (result.Count < min)
             {
                 foreach (ClientCard card in GameAI.OrderFallbackCards(cards, hint))
@@ -95,6 +116,8 @@ namespace WindBot.Game.AI
                 }
             }
 
+            Log?.Event("selection", new LogRecord { ["selectionId"] = SelectionId, ["filled"] = result.Skip(matched), ["truncated"] = result.Skip(max),
+                ["code"] = matched < result.Count ? "AUTO_FILL" : null });
             while (result.Count > max)
                 result.RemoveAt(result.Count - 1);
 

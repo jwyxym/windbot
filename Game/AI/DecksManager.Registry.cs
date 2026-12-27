@@ -129,6 +129,14 @@ namespace WindBot.Game.AI
             RegisterDeck("SixSamurai506", new DeckInstance("永远之魂-506六武众", "AI_SixSamurai506", (ai, duel) => new SixSamurai506Executor(ai, duel), "Normal", "soul.zh-CN"));
             RegisterDeck("TGGadget", new DeckInstance("比特机灵-科技属齿轮", "AI_TGGadget", (ai, duel) => new TGGadgetExecutor(ai, duel), "Normal", "bitron.zh-CN"));
             RegisterDeck("TourGuideRabbit", new DeckInstance("比特机灵-导游兔", "AI_TourGuideRabbit", (ai, duel) => new TourGuideRabbitExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("Amazoness", new DeckInstance("偷摸灵兽幽灵-亞馬遜", "AI_Amazoness", (ai, duel) => new AmazonessExecutor(ai, duel), "Normal", "soyorin.zh-TW"));
+            RegisterDeck("CatSynchro", new DeckInstance("比特机灵-猫僧同调", "AI_CatSynchro", (ai, duel) => new CatSynchroExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("DragonRuler", new DeckInstance("比特机灵-征龙", "AI_DragonRuler", (ai, duel) => new DragonRulerExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("GoodStuff506", new DeckInstance("永远之魂-506均卡", "AI_GoodStuff506", (ai, duel) => new GoodStuff506Executor(ai, duel), "Normal", "soul.zh-CN"));
+            RegisterDeck("Inzektor", new DeckInstance("比特机灵-甲虫装机", "AI_Inzektor", (ai, duel) => new InzektorExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("LSixSamurai", new DeckInstance("比特机灵-真六武众", "AI_LSixSamurai", (ai, duel) => new LSixSamuraiExecutor(ai, duel), "Normal", "bitron.zh-CN"));
+            RegisterDeck("RitualArt506", new DeckInstance("永远之魂-506高仪", "AI_RitualArt506", (ai, duel) => new RitualArt506Executor(ai, duel), "Normal", "soul.zh-CN"));
+            RegisterDeck("Zombie506", new DeckInstance("永远之魂-506不死", "AI_Zombie506", (ai, duel) => new Zombie506Executor(ai, duel), "Normal", "soul.zh-CN"));
         }
     }
 }

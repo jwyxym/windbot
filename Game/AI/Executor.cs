@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using YGOSharp.OCGWrapper.Enums;
 using WindBot;
 using WindBot.Game;
@@ -351,38 +352,38 @@ namespace WindBot.Game.AI
         /// <summary>
         /// Do the action for the card if func return true.
         /// </summary>
-        public void AddExecutor(ExecutorType type, int cardId, Func<bool> func)
+        public void AddExecutor(ExecutorType type, int cardId, Func<bool> func, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
-            Executors.Add(new CardExecutor(type, cardId, func));
+            Executors.Add(new CardExecutor(type, cardId, func, file, AI.Game.Debug ? line : 0));
         }
 
         /// <summary>
         /// Do the action for the card if available.
         /// </summary>
-        public void AddExecutor(ExecutorType type, int cardId)
+        public void AddExecutor(ExecutorType type, int cardId, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
-            Executors.Add(new CardExecutor(type, cardId, null));
+            Executors.Add(new CardExecutor(type, cardId, null, file, AI.Game.Debug ? line : 0));
         }
 
         /// <summary>
         /// Do the action for every card if func return true.
         /// </summary>
-        public void AddExecutor(ExecutorType type, Func<bool> func)
+        public void AddExecutor(ExecutorType type, Func<bool> func, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
-            Executors.Add(new CardExecutor(type, -1, func));
+            Executors.Add(new CardExecutor(type, -1, func, file, AI.Game.Debug ? line : 0));
         }
 
         /// <summary>
         /// Do the action for every card if no other Executor is added to it.
         /// </summary>
-        public void AddExecutor(ExecutorType type)
+        public void AddExecutor(ExecutorType type, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
-            Executors.Add(new CardExecutor(type, -1, DefaultNoExecutor));
+            Executors.Add(new CardExecutor(type, -1, DefaultNoExecutor, file, AI.Game.Debug ? line : 0));
         }
 
         private bool DefaultNoExecutor()
         {
-            return Executors.All(exec => exec.Type != Type || !Card.IsOriginalCode(exec.CardId));
+            return Executors.All(exec => exec.Type != Type || Card.Id != exec.CardId);
         }
     }
 }

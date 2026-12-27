@@ -14,6 +14,9 @@ namespace WindBot.Game
         private static long _nextInstanceId;
 
         public YGOClient Connection { get; private set; }
+        internal DuelLogger Log;
+        internal DuelLogCache.Entry LogEntry;
+        internal WindBotInfo Options { get; private set; }
         public long InstanceId { get; private set; }
         public string ExecutorName { get; private set; }
         public string CurrentSTOCMessage { get; private set; }
@@ -34,11 +37,13 @@ namespace WindBot.Game
 
         private string _roomInfo;
 
-        private GameBehavior _behavior;
+        internal GameBehavior Behavior { get; private set; }
 
         public GameClient(WindBotInfo Info)
         {
             InstanceId = Interlocked.Increment(ref _nextInstanceId);
+            Options = Info;
+            LogEntry = Info.LogEntry;
             Username = Info.Name;
             Deck = Info.Deck;
             DeckFile = Info.DeckFile;
@@ -77,7 +82,7 @@ namespace WindBot.Game
         public void Start()
         {
             Connection = new YGOClient();
-            _behavior = new GameBehavior(this);
+            Behavior = new GameBehavior(this);
 
             Connection.Connected += OnConnected;
             Connection.PacketReceived += OnPacketReceived;
@@ -134,7 +139,7 @@ namespace WindBot.Game
 
         private void OnPacketReceived(BinaryReader reader)
         {
-            _behavior.OnPacket(reader);
+            Behavior.OnPacket(reader);
         }
     }
 }
