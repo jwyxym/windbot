@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotMacCross)' == 'true'" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

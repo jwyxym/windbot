@@ -1,0 +1,11 @@
+<Project>
+  <!-- Reuse AotAnywhere's object and final-image fixups at Cargo's link seam. -->
+  <UsingTask TaskName="AotAnywhere.Tasks.AotAnywherePatchAppleObject" AssemblyFile="$(TasksAssembly)" />
+  <UsingTask TaskName="AotAnywhere.Tasks.AotAnywherePatchAppleBinary" AssemblyFile="$(TasksAssembly)" />
+  <Target Name="PrepareObject">
+    <AotAnywherePatchAppleObject ObjectFile="$(ObjectFile)" ApplyExportsList="false" />
+  </Target>
+  <Target Name="PatchExecutable">
+    <AotAnywherePatchAppleBinary BinaryFile="$(BinaryFile)" />
+  </Target>
+</Project>

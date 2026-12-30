@@ -3,7 +3,7 @@ name: build
 on:
   workflow_dispatch:
   push:
-    branches: [windbot-rs]
+    branches: [windbot-rs, experiment/linux-macos-aotanywhere]
 
 permissions:
   contents: read
@@ -159,8 +159,79 @@ jobs:
           path: artifacts/packages/windbot-${{ matrix.rid }}.tar.gz
           if-no-files-found: error
 
+  macos-cross:
+    # Both Apple targets are compiled on Linux, not on a macOS runner.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install Rust and native archive tool
+        run: |
+          rustup update stable --no-self-update
+          sudo apt-get update
+          sudo apt-get install -y llvm
+      - name: Cross-compile NativeAOT and Rust
+        run: python3 rust/windbot/macos-cross.py ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windbot-osx-${{ matrix.arch }}-static
+          path: artifacts/native/osx-${{ matrix.arch }}/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windbot-osx-${{ matrix.arch }}
+          path: artifacts/packages/windbot-osx-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macos-smoke-${{ matrix.arch }}
+          path: artifacts/cargo/${{ matrix.arch == 'x64' && 'x86_64' || 'aarch64' }}-apple-darwin/release/examples/list
+          if-no-files-found: error
+
+  macos-verify:
+    # Build remains on Linux; real Macs only execute the downloaded outputs.
+    needs: macos-cross
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, arch: x64 }
+          - { os: macos-15, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: macos-smoke-${{ matrix.arch }}
+          path: smoke
+      - uses: actions/download-artifact@v6
+        with:
+          name: windbot-osx-${{ matrix.arch }}
+          path: package
+      - name: Verify NativeAOT initialization and executable startup
+        shell: bash
+        run: |
+          chmod +x smoke/list
+          ./smoke/list > bots.json
+          python3 -c 'import json; assert json.load(open("bots.json"))'
+          tar -xzf package/windbot-osx-${{ matrix.arch }}.tar.gz -C smoke
+          chmod +x smoke/windbot
+          # Validate the real executable's startup/error path without cards.cdb.
+          set +e
+          ./smoke/windbot ServerMode=invalid > smoke/startup.txt 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 1
+          python3 -c 'assert "ServerMode" in open("smoke/startup.txt").read()'
+
   release:
-    needs: [publish, alpine]
+    needs: [publish, alpine, macos-cross, macos-verify]
     if: github.ref == 'refs/heads/windbot-rs'
     runs-on: ubuntu-latest
     permissions:
@@ -180,8 +251,8 @@ jobs:
           shopt -s nullglob
           static_dirs=(downloaded/windbot-*-static)
           executables=(downloaded/windbot-*/*.tar.gz)
-          # 7 publish targets and 2 Alpine targets.
-          expected=9
+          # 7 publish targets, 2 Alpine targets and 2 macOS cross targets.
+          expected=11
           if (( ${#static_dirs[@]} != expected || ${#executables[@]} != expected )); then
             echo "::error::Expected $expected static libraries and $expected executables, found ${#static_dirs[@]} and ${#executables[@]} respectively."
             exit 1
