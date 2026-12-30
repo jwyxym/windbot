@@ -218,7 +218,16 @@ jobs:
         shell: bash
         run: |
           chmod +x smoke/list
-          ./smoke/list > bots.json
+          set +e
+          ./smoke/list > bots.json 2> smoke/list-stderr.txt
+          status=$?
+          set -e
+          cat smoke/list-stderr.txt
+          if [ "$status" -ne 0 ]; then
+            echo "::error::NativeAOT list exited $status"
+            python3 -c 'from pathlib import Path; s=Path("smoke/list-stderr.txt").read_text(errors="replace")[-6000:]; print("::error::"+s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))'
+            exit "$status"
+          fi
           python3 -c 'import json; assert json.load(open("bots.json"))'
           tar -xzf package/windbot-osx-${{ matrix.arch }}.tar.gz -C smoke
           chmod +x smoke/windbot
@@ -229,6 +238,14 @@ jobs:
           set -e
           test "$status" -eq 1
           python3 -c 'assert "ServerMode" in open("smoke/startup.txt").read()'
+      - name: Preserve smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-diagnostics-${{ matrix.arch }}
+          path: |
+            smoke/*.txt
+            bots.json
 
   release:
     needs: [publish, alpine, macos-cross, macos-verify]
