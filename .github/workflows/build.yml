@@ -60,7 +60,34 @@ jobs:
           RUSTFLAGS: ${{ startsWith(matrix.rid, 'win-') && '-C target-feature=+crt-static' || '' }}
         run: |
           mkdir -p artifacts
-          cargo check --target ${{ matrix.rust-target }} --all-targets --message-format=json > artifacts/cargo-check.json
+          cargo check --target ${{ matrix.rust-target }} --all-targets --message-format=json > artifacts/cargo-check.json 2> >(tee artifacts/cargo-check-stderr.txt >&2)
+      - name: Report compilation failure
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          messages = []
+          for name in ['artifacts/cargo-check-stderr.txt', 'artifacts/cargo-check.json']:
+              p = Path(name)
+              if p.exists():
+                  text = p.read_text(errors='replace')
+                  if name.endswith('.json'):
+                      rendered = []
+                      for line in text.splitlines():
+                          try:
+                              item = json.loads(line)
+                              if item.get('reason') == 'compiler-message':
+                                  rendered.append(item['message'].get('rendered') or item['message']['message'])
+                          except ValueError:
+                              rendered.append(line)
+                      text = '\n'.join(rendered)
+                  messages.append(text[-14000:])
+          text = '\n'.join(messages)
+          if text:
+              print('::error::' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
       - name: Collect NativeAOT artifact from Cargo output
         shell: bash
         env:
@@ -134,6 +161,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Build and verify Alpine
         run: |
+          mkdir -p artifacts
           docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
             mcr.microsoft.com/dotnet/sdk:10.0-alpine sh -ec '
               apk add --no-cache rust cargo clang lld build-base linux-headers zlib-dev
@@ -147,7 +175,17 @@ jobs:
               cp -R "$1/." artifacts/native/${{ matrix.rid }}/
               cp artifacts/cargo/${{ matrix.rust-target }}/release/winbot artifacts/executable/windbot
               tar -czf artifacts/packages/windbot-${{ matrix.rid }}.tar.gz -C artifacts/executable windbot
-            '
+            ' 2>&1 | tee artifacts/alpine-build.log
+      - name: Report Alpine failure
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('artifacts/alpine-build.log')
+          if p.exists():
+              text = p.read_text(errors='replace')[-20000:]
+              print('::error::' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
       - uses: actions/upload-artifact@v6
         with:
           name: windbot-${{ matrix.rid }}-static
