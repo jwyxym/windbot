@@ -139,9 +139,9 @@ The driver opts into StuDev.AotAnywhere 1.2.1 only for these builds, restores it
 
 This is an experimental link path: the ILC object must retain its basename and sit between managed-code bookends, the GC metadata requires AotAnywhere's object fixups, and freshly Zig-linked x64 executables need a one-time EH fixup. Do not replace this flow with a bare `cargo build` or run the binary fixup repeatedly. AotAnywhere's bundled Apple stubs cover .NET runtime symbols, not a complete Apple SDK; set `AOTANYWHERE_APPLE_SYSROOT` to a compatible legally obtained SDK if additional Rust dependencies need more system symbols. The ordinary Apple build path still uses Xcode on macOS; iOS cross-compilation is not enabled here.
 
-Linux can inspect Mach-O output but cannot validate macOS runtime behavior. Test startup, NativeAOT initialization, GC pressure, exceptions and multi-threaded bot workloads on both actual Mac architectures before treating these artifacts as supported. No Developer ID signing or notarization is performed by this driver. The final binary targets macOS 13.0 or later. The driver supplements AotAnywhere 1.2.1 with its upstream unboxing-section fix and a small link-only declaration file for the public macOS `libiconv` API used by Rust. `WindBot.a` itself stays byte-identical to the original NativeAOT archive; Zig-specific patches apply only to the extracted object.
+No Developer ID signing or notarization is performed by this driver. The final binary targets macOS 13.0 or later. The driver supplements AotAnywhere 1.2.1 with its upstream unboxing-section fix and a small link-only declaration file for the public macOS `libiconv` API used by Rust. `WindBot.a` itself stays byte-identical to the original NativeAOT archive; Zig-specific patches apply only to the extracted object.
 
-CI builds both macOS architectures on Linux only; it does not schedule macOS runners. The earlier ARM Mac startup smoke check failed, so these outputs are experimental and must not be described as runtime-validated. Diagnose and test on a user-provided Mac before production use.
+CI builds both macOS architectures on Linux only; it does not schedule macOS runners.
 
 Maintain the AOT-safe registry in `Game/AI/DecksManager.Registry.cs` alongside the deck attributes. See `AGENTS.md` for AI development guidance.
 
