@@ -141,7 +141,7 @@ This is an experimental link path: the ILC object must retain its basename and s
 
 Linux can inspect Mach-O output but cannot validate macOS runtime behavior. Test startup, NativeAOT initialization, GC pressure, exceptions and multi-threaded bot workloads on both actual Mac architectures before treating these artifacts as supported. No Developer ID signing or notarization is performed by this driver. The final binary targets macOS 13.0 or later. The driver supplements AotAnywhere 1.2.1 with its upstream unboxing-section fix and a small link-only declaration file for the public macOS `libiconv` API used by Rust. `WindBot.a` itself stays byte-identical to the original NativeAOT archive; Zig-specific patches apply only to the extracted object.
 
-CI also downloads the Linux-built `list` example and executable to Intel and ARM Mac runners for initialization/startup smoke checks before release. These checks do not replace GC, exception, networking or full duel workload validation.
+CI builds both macOS architectures on Linux only; it does not schedule macOS runners. The earlier ARM Mac startup smoke check failed, so these outputs are experimental and must not be described as runtime-validated. Diagnose and test on a user-provided Mac before production use.
 
 Maintain the AOT-safe registry in `Game/AI/DecksManager.Registry.cs` alongside the deck attributes. See `AGENTS.md` for AI development guidance.
 

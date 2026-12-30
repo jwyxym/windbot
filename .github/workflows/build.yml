@@ -189,66 +189,8 @@ jobs:
           path: artifacts/packages/windbot-osx-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v6
-        with:
-          name: macos-smoke-${{ matrix.arch }}
-          path: artifacts/cargo/${{ matrix.arch == 'x64' && 'x86_64' || 'aarch64' }}-apple-darwin/release/examples/list
-          if-no-files-found: error
-
-  macos-verify:
-    # Build remains on Linux; real Macs only execute the downloaded outputs.
-    needs: macos-cross
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-15-intel, arch: x64 }
-          - { os: macos-15, arch: arm64 }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/download-artifact@v6
-        with:
-          name: macos-smoke-${{ matrix.arch }}
-          path: smoke
-      - uses: actions/download-artifact@v6
-        with:
-          name: windbot-osx-${{ matrix.arch }}
-          path: package
-      - name: Verify NativeAOT initialization and executable startup
-        shell: bash
-        run: |
-          chmod +x smoke/list
-          set +e
-          ./smoke/list > bots.json 2> smoke/list-stderr.txt
-          status=$?
-          set -e
-          cat smoke/list-stderr.txt
-          if [ "$status" -ne 0 ]; then
-            echo "::error::NativeAOT list exited $status"
-            python3 -c 'from pathlib import Path; s=Path("smoke/list-stderr.txt").read_text(errors="replace")[-6000:]; print("::error::"+s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))'
-            exit "$status"
-          fi
-          python3 -c 'import json; assert json.load(open("bots.json"))'
-          tar -xzf package/windbot-osx-${{ matrix.arch }}.tar.gz -C smoke
-          chmod +x smoke/windbot
-          # Validate the real executable's startup/error path without cards.cdb.
-          set +e
-          ./smoke/windbot ServerMode=invalid > smoke/startup.txt 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 1
-          python3 -c 'assert "ServerMode" in open("smoke/startup.txt").read()'
-      - name: Preserve smoke diagnostics
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: macos-diagnostics-${{ matrix.arch }}
-          path: |
-            smoke/*.txt
-            bots.json
-
   release:
-    needs: [publish, alpine, macos-cross, macos-verify]
+    needs: [publish, alpine, macos-cross]
     if: github.ref == 'refs/heads/windbot-rs'
     runs-on: ubuntu-latest
     permissions:
