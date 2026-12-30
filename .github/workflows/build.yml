@@ -86,7 +86,9 @@ jobs:
                   messages.append(text[-14000:])
           text = '\n'.join(messages)
           if text:
-              print('::error::' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+              for offset in range(0, len(text), 3000):
+                  chunk = text[offset:offset + 3000]
+                  print('::error::' + chunk.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PY
       - name: Collect NativeAOT artifact from Cargo output
         shell: bash
@@ -160,6 +162,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Build and verify Alpine
+        shell: bash
         run: |
           mkdir -p artifacts
           docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
@@ -184,7 +187,9 @@ jobs:
           p = Path('artifacts/alpine-build.log')
           if p.exists():
               text = p.read_text(errors='replace')[-20000:]
-              print('::error::' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+              for offset in range(0, len(text), 3000):
+                  chunk = text[offset:offset + 3000]
+                  print('::error::' + chunk.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PY
       - uses: actions/upload-artifact@v6
         with:

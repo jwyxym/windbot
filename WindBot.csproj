@@ -1,5 +1,6 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotMacCross)' == 'true'" />
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <Import Project="Sdk.props" Sdk="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotMacCross)' == 'true'" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -40,4 +41,6 @@
                       Lines="@(NativeLibrary->'runtime/%(Filename)%(Extension)');@(SdkNativeLibrary);@(NativeSystemLibrary->'-l%(Identity)');@(NativeFramework->'-framework %(Identity)')"
                       Overwrite="true" />
   </Target>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <Import Project="Sdk.targets" Sdk="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotMacCross)' == 'true'" />
 </Project>
