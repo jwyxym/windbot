@@ -319,10 +319,23 @@ mod tests {
         assert!(marker_config(&[OsString::from("-lwindbot_cross_marker")]).unwrap_err().contains("found 0"));
         assert!(marker_config(&[OsString::from("-Wl,-force_load,/missing/libwindbot_cross_marker.a")]).is_err());
     }
-    fn temp() -> PathBuf {
+    struct Temp(PathBuf);
+    impl std::ops::Deref for Temp {
+        type Target = Path;
+        fn deref(&self) -> &Path { &self.0 }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            // This exact absolute directory was created by temp(), never user input.
+            assert!(self.0.is_absolute());
+            assert!(self.0.file_name().unwrap().to_string_lossy().starts_with("windbot-cross-test-"));
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+    fn temp() -> Temp {
         static ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let p = env::temp_dir().join(format!("windbot-cross-test-{}-{}", std::process::id(), ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        fs::create_dir_all(&p).unwrap(); p
+        fs::create_dir_all(&p).unwrap(); Temp(p)
     }
     #[test] fn marker_config_spaces_dedup_and_ambiguity() {
         let root = temp();
