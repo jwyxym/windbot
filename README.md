@@ -128,25 +128,27 @@ The cache evicts the oldest completed entries first when either limit is exceede
 
 ### Linux to macOS with Cargo
 
-No Python build script is required. `build.rs` automatically compiles the C# engine for Cargo's target and prepares native inputs. Install .NET 10, Rust 1.85+, LLVM (`llvm-ar`), Zig **0.17.1**, and the reusable Rust linker tools:
+No Python build script is required. `build.rs` automatically compiles the C# engine for Cargo's target and prepares native inputs. Install .NET 10, Rust 1.85+, LLVM (`llvm-ar`), Zig **0.17.1** on PATH. No `cargo install` or separate WindBot tool build is needed:
 
 ```sh
-cargo install --path tools/windbot-cross
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ```
 
-Set `WINDBOT_ZIG` to the absolute Zig executable (or put Zig on PATH), then configure the final application's `.cargo/config.toml`:
+Configure the final application's `.cargo/config.toml`:
 
 ```toml
 [target.aarch64-apple-darwin]
-linker = "windbot-cross-linker"
+linker = "target/windbot-cross-tools/windbot-cross-linker"
 
 [target.x86_64-apple-darwin]
-linker = "windbot-cross-linker"
+linker = "target/windbot-cross-tools/windbot-cross-linker"
 
 [env]
-CC_aarch64_apple_darwin = "windbot-cross-cc"
-CC_x86_64_apple_darwin = "windbot-cross-cc"
+WINDBOT_CROSS_TOOLS_DIR = { value = "target/windbot-cross-tools", relative = true }
+CC_aarch64_apple_darwin = "zig cc"
+CC_x86_64_apple_darwin = "zig cc"
+CFLAGS_aarch64_apple_darwin = "--target=aarch64-macos.13.0 -fno-sanitize=undefined"
+CFLAGS_x86_64_apple_darwin = "--target=x86_64-macos.13.0 -fno-sanitize=undefined"
 AR_aarch64_apple_darwin = "llvm-ar"
 AR_x86_64_apple_darwin = "llvm-ar"
 MACOSX_DEPLOYMENT_TARGET = "13.0"
@@ -166,7 +168,11 @@ External projects use the same toolchain configuration and an ordinary dependenc
 windbot-rs = { git = "https://github.com/jwyxym/windbot", branch = "experiment/linux-macos-aotanywhere", default-features = false, features = ["link-native"] }
 ```
 
-Install the linker tools from a checkout as above, or use `cargo install --git https://github.com/jwyxym/windbot --branch experiment/linux-macos-aotanywhere windbot-cross`. Cargo configuration belongs to the final application, not a library dependency. `tests/external-consumer` is an independent Cargo root covering this integration.
+Cargo configuration belongs to the final application, not a library dependency. Invoke Cargo from that config's project/workspace root so it is discovered. `tests/external-consumer` contains a complete independent example. With this explicit opt-in, `build.rs` uses the active host Rust compiler to build the bundled std-only linker into `target/windbot-cross-tools`; it does not invoke Cargo recursively or install anything globally. The tools directory setting and linker path must point to the same location. Cargo resolves these config-relative paths from the project root; a custom Cargo `--target-dir` does not change the explicitly configured tools location.
+
+The generated linker is needed only at final target linking, after WindBot's build script. C dependencies compile independently through `zig cc` with target-specific CFLAGS, avoiding dependency build-order races. Projects with unrelated target binaries/shared libraries linked before WindBot may require a separately prepared linker; this bootstrap interface covers the application dependency graph demonstrated by the independent consumer. The helper is cached with a source/compiler fingerprint, safely published under a directory lock, and recreated when deleted. A crashed bootstrap can leave a lock directory; after ensuring no build is running, remove the lock named in its error. Existing unowned executables are not overwritten. The explicitly selected tools directory is the only generated location outside Cargo's OUT_DIR.
+
+Zig must be on PATH for `CC="zig cc"`; `WINDBOT_ZIG` alone does not configure C dependencies. The existing optional `cargo install --path tools/windbot-cross` interface remains available for users who prefer a preinstalled linker, but is not needed for the config above.
 
 The native build lives under Cargo's `OUT_DIR`. A transitive native marker library carries its search directory through the Rust dependency graph. The Rust linker tool finds the marker's configuration, preserves the ILC object's managed-code bookends, links the NativeAOT runtime, and runs the x64 EH fix once per fresh link. Ordinary C compiler probes do not inject WindBot. AotAnywhere 1.2.1 is enabled only for Linux-to-macOS builds. `WindBot.a` remains unchanged; Zig-specific GC/unboxing fixups use a staged extracted object.
 

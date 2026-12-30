@@ -1,0 +1,15 @@
+[target.aarch64-apple-darwin]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+
+[target.x86_64-apple-darwin]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+
+[env]
+WINDBOT_CROSS_TOOLS_DIR = { value = "target/windbot-cross-tools", relative = true }
+CC_aarch64_apple_darwin = "zig cc"
+CC_x86_64_apple_darwin = "zig cc"
+CFLAGS_aarch64_apple_darwin = "--target=aarch64-macos.13.0 -fno-sanitize=undefined"
+CFLAGS_x86_64_apple_darwin = "--target=x86_64-macos.13.0 -fno-sanitize=undefined"
+AR_aarch64_apple_darwin = "llvm-ar"
+AR_x86_64_apple_darwin = "llvm-ar"
+MACOSX_DEPLOYMENT_TARGET = "13.0"

@@ -1,4 +1,5 @@
 mod macos_cross;
+mod bootstrap;
 
 use std::{
 	env,
@@ -59,6 +60,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 	let output: PathBuf = PathBuf::from(env::var_os("OUT_DIR").ok_or("Missing OUT_DIR")?);
 	let package: PathBuf = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or("Missing CARGO_MANIFEST_DIR")?);
+	if macos_cross {
+		bootstrap::prepare(&package, &output, &host)?;
+	}
 	let native_override: Option<OsString> = env::var_os("WINDBOT_NATIVE_DIR");
 	let archive_override: Option<OsString> = env::var_os("WINDBOT_NATIVE_ARCHIVE");
 	let watch_native_inputs: bool = native_override.is_some();
