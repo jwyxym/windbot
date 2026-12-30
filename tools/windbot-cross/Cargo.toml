@@ -1,0 +1,17 @@
+[package]
+name = "windbot-cross"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+
+# Standalone: cargo install --path tools/windbot-cross must not build WindBot.
+[workspace]
+
+[[bin]]
+name = "windbot-cross-linker"
+path = "src/linker.rs"
+
+[[bin]]
+name = "windbot-cross-cc"
+path = "src/cc.rs"

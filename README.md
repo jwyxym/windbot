@@ -126,22 +126,53 @@ The cache evicts the oldest completed entries first when either limit is exceede
 
 ## Native build and linking
 
-### Experimental Linux to macOS builds
+### Linux to macOS with Cargo
 
-On Linux x64 or arm64, install the .NET 10 SDK, a current Rust toolchain managed by rustup, Python 3.9+ and LLVM (`llvm-ar`), then run:
+No Python build script is required. `build.rs` automatically compiles the C# engine for Cargo's target and prepares native inputs. Install .NET 10, Rust 1.85+, LLVM (`llvm-ar`), Zig **0.17.1**, and the reusable Rust linker tools:
 
 ```sh
-python3 rust/windbot/macos-cross.py x64
-python3 rust/windbot/macos-cross.py arm64
+cargo install --path tools/windbot-cross
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ```
 
-The driver opts into StuDev.AotAnywhere 1.2.1 only for these builds, restores its Zig toolchain, publishes the C# NativeAOT static library and invokes Cargo with a dedicated final linker. Outputs are `artifacts/packages/windbot-osx-<arch>.tar.gz` and `windbot-osx-<arch>-static.zip`. The native directory retains `WindBot.a`, runtime dependencies, `native-dependencies.txt`, the RID marker and additional Zig-link support objects. It is not a self-contained Rust `.rlib`.
+Set `WINDBOT_ZIG` to the absolute Zig executable (or put Zig on PATH), then configure the final application's `.cargo/config.toml`:
 
-This is an experimental link path: the ILC object must retain its basename and sit between managed-code bookends, the GC metadata requires AotAnywhere's object fixups, and freshly Zig-linked x64 executables need a one-time EH fixup. Do not replace this flow with a bare `cargo build` or run the binary fixup repeatedly. AotAnywhere's bundled Apple stubs cover .NET runtime symbols, not a complete Apple SDK; set `AOTANYWHERE_APPLE_SYSROOT` to a compatible legally obtained SDK if additional Rust dependencies need more system symbols. The ordinary Apple build path still uses Xcode on macOS; iOS cross-compilation is not enabled here.
+```toml
+[target.aarch64-apple-darwin]
+linker = "windbot-cross-linker"
 
-No Developer ID signing or notarization is performed by this driver. The final binary targets macOS 13.0 or later. The driver supplements AotAnywhere 1.2.1 with its upstream unboxing-section fix and a small link-only declaration file for the public macOS `libiconv` API used by Rust. `WindBot.a` itself stays byte-identical to the original NativeAOT archive; Zig-specific patches apply only to the extracted object.
+[target.x86_64-apple-darwin]
+linker = "windbot-cross-linker"
 
-CI builds both macOS architectures on Linux only; it does not schedule macOS runners.
+[env]
+CC_aarch64_apple_darwin = "windbot-cross-cc"
+CC_x86_64_apple_darwin = "windbot-cross-cc"
+AR_aarch64_apple_darwin = "llvm-ar"
+AR_x86_64_apple_darwin = "llvm-ar"
+MACOSX_DEPLOYMENT_TARGET = "13.0"
+```
+
+Now build this crate normally:
+
+```sh
+cargo build --release --target aarch64-apple-darwin
+cargo build --release --target x86_64-apple-darwin
+```
+
+External projects use the same toolchain configuration and an ordinary dependency; no host `build.rs`, Python driver, manually generated link JSON or WindBot-specific Cargo wrapper is needed:
+
+```toml
+[dependencies]
+windbot-rs = { git = "https://github.com/jwyxym/windbot", branch = "experiment/linux-macos-aotanywhere", default-features = false, features = ["link-native"] }
+```
+
+Install the linker tools from a checkout as above, or use `cargo install --git https://github.com/jwyxym/windbot --branch experiment/linux-macos-aotanywhere windbot-cross`. Cargo configuration belongs to the final application, not a library dependency. `tests/external-consumer` is an independent Cargo root covering this integration.
+
+The native build lives under Cargo's `OUT_DIR`. A transitive native marker library carries its search directory through the Rust dependency graph. The Rust linker tool finds the marker's configuration, preserves the ILC object's managed-code bookends, links the NativeAOT runtime, and runs the x64 EH fix once per fresh link. Ordinary C compiler probes do not inject WindBot. AotAnywhere 1.2.1 is enabled only for Linux-to-macOS builds. `WindBot.a` remains unchanged; Zig-specific GC/unboxing fixups use a staged extracted object.
+
+`WINDBOT_NATIVE_DIR` and `WINDBOT_NATIVE_ARCHIVE` can select matching original NativeAOT artifacts. Cross linking still requires the pinned Zig and AotAnywhere task/sysroot packages; source builds restore these automatically. For a clean prebuilt-only machine, first restore `WindBot.csproj` with `-p:WindBotMacCross=true -r osx-arm64` (or `osx-x64`), without compiling C#. Set `NUGET_PACKAGES` consistently if relocating that cache. Apple stubs cover .NET's system imports; `AOTANYWHERE_APPLE_SYSROOT` can select a compatible legally obtained full SDK for additional dependencies. iOS still requires the original macOS toolchain path.
+
+Outputs target macOS 13.0+. Developer ID signing and notarization are not performed. CI compiles both macOS architectures and the independent consumer on Linux only, then packages the executable and original NativeAOT static library/dependencies using the existing release naming.
 
 Maintain the AOT-safe registry in `Game/AI/DecksManager.Registry.cs` alongside the deck attributes. See `AGENTS.md` for AI development guidance.
 

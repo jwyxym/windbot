@@ -14,7 +14,7 @@ include = [
 	"/Cargo.toml",
 	"/Cargo.lock",
 	"/rust/windbot/build.rs",
-	"/rust/windbot/macos-cross.py",
+	"/rust/windbot/macos_cross.rs",
 	"/rust/windbot/macos-cross.proj",
 	"/rust/windbot/libiconv.tbd",
 	"/rust/windbot/src/**",

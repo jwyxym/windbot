@@ -129,6 +129,13 @@ jobs:
           WINDBOT_NATIVE_DIR: ${{ github.workspace }}/artifacts/native/${{ matrix.rid }}
           RUSTFLAGS: ${{ startsWith(matrix.rid, 'win-') && '-C target-feature=+crt-static' || '' }}
         run: cargo build --release --target ${{ matrix.rust-target }} --bin winbot
+      - name: Build independent Rust library consumer
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/artifacts/cargo
+          WINDBOT_NATIVE_DIR: ${{ github.workspace }}/artifacts/native/${{ matrix.rid }}
+          RUSTFLAGS: ${{ startsWith(matrix.rid, 'win-') && '-C target-feature=+crt-static' || '-C link-arg=-Wl,-z,nostart-stop-gc' }}
+        run: cargo build --release --target ${{ matrix.rust-target }} --manifest-path tests/external-consumer/Cargo.toml
       - name: Package platform executable
         shell: bash
         run: |
@@ -219,8 +226,38 @@ jobs:
           rustup update stable --no-self-update
           sudo apt-get update
           sudo apt-get install -y llvm
-      - name: Cross-compile NativeAOT and Rust
-        run: python3 rust/windbot/macos-cross.py ${{ matrix.arch }}
+      - name: Install reusable Rust cross tools and Zig
+        shell: bash
+        run: |
+          cargo install --path tools/windbot-cross --root "$RUNNER_TEMP/windbot-tools"
+          echo "$RUNNER_TEMP/windbot-tools/bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
+          mkdir -p "$RUNNER_TEMP/windbot-zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/windbot-zig" --strip-components=1
+          echo "WINDBOT_ZIG=$RUNNER_TEMP/windbot-zig/zig" >> "$GITHUB_ENV"
+      - name: Build crate and independent consumer directly with Cargo
+        shell: bash
+        run: |
+          target=${{ matrix.arch == 'x64' && 'x86_64' || 'aarch64' }}-apple-darwin
+          rustup target add "$target"
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/artifacts/cargo"
+          export WINDBOT_CROSS_TARGET="$target"
+          key="${target//-/_}"
+          export "CARGO_TARGET_${key^^}_LINKER=windbot-cross-linker"
+          export "CC_${key}=windbot-cross-cc"
+          export "AR_${key}=llvm-ar"
+          cargo build --release --target "$target" --bin winbot --example list
+          # A separate Cargo root proves transitive native marker propagation.
+          cargo build --release --target "$target" --manifest-path tests/external-consumer/Cargo.toml
+          # Exercise the prebuilt override from the independent root as well.
+          native=$(printf '%s\n' artifacts/cargo/"$target"/release/build/windbot-rs/*/out/native-built | head -n 1)
+          test -f "$native/WindBot.a"
+          WINDBOT_NATIVE_DIR="$GITHUB_WORKSPACE/$native" cargo build --release --target "$target" --manifest-path tests/external-consumer/Cargo.toml
+          mkdir -p artifacts/native/osx-${{ matrix.arch }} artifacts/executable artifacts/packages
+          cp -R "$native/." artifacts/native/osx-${{ matrix.arch }}/
+          cp "artifacts/cargo/$target/release/winbot" artifacts/executable/windbot
+          tar -czf artifacts/packages/windbot-osx-${{ matrix.arch }}.tar.gz -C artifacts/executable windbot
       - uses: actions/upload-artifact@v6
         with:
           name: windbot-osx-${{ matrix.arch }}-static

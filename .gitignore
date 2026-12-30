@@ -166,3 +166,7 @@ $RECYCLE.BIN/
 artifacts/
 /rust/windbot/target/
 /target/
+/tools/windbot-cross/target/
+/tests/external-consumer/target/
+/tests/external-consumer/Cargo.lock
+/tools/windbot-cross/Cargo.lock

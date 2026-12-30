@@ -1,3 +1,5 @@
+mod macos_cross;
+
 use std::{
 	env,
 	error::Error,
@@ -50,11 +52,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 		return Err("WindBot Windows archives require the static CRT. Set RUSTFLAGS=-C target-feature=+crt-static for the final application and its dependencies.".into());
 	}
 	let host: String = env::var("HOST")?;
-	println!("cargo:rerun-if-env-changed=WINDBOT_MACOS_CROSS");
-	let macos_cross: bool = rid.starts_with("osx-") && host.contains("-linux-")
-		&& env::var_os("WINDBOT_MACOS_CROSS").as_deref() == Some(OsStr::new("1"));
+	let macos_cross: bool = rid.starts_with("osx-") && host.contains("-linux-");
 	if apple && !host.contains("-apple-") && !macos_cross {
-		return Err("Apple targets require macOS, or the experimental Linux macOS-cross.py driver.".into());
+		return Err("Apple targets require macOS; macOS desktop targets also support Linux with windbot-cross-linker.".into());
 	}
 
 	let output: PathBuf = PathBuf::from(env::var_os("OUT_DIR").ok_or("Missing OUT_DIR")?);
@@ -62,9 +62,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 	let native_override: Option<OsString> = env::var_os("WINDBOT_NATIVE_DIR");
 	let archive_override: Option<OsString> = env::var_os("WINDBOT_NATIVE_ARCHIVE");
 	let watch_native_inputs: bool = native_override.is_some();
-	if macos_cross && !watch_native_inputs {
-		return Err("Use macos-cross.py with a prepared WINDBOT_NATIVE_DIR for Linux macOS cross builds.".into());
-	}
 	let native: PathBuf = match native_override {
 		Some(path) => PathBuf::from(path).canonicalize()?,
 		None if archive_override.is_some() => {
@@ -85,27 +82,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 		None => build_from_source(&package, &output, rid, &host)?,
 	};
 	if macos_cross {
-		println!("cargo:rerun-if-changed={}", package.join("rust/windbot/macos-cross.py").display());
-		println!("cargo:rerun-if-changed={}", package.join("rust/windbot/macos-cross.proj").display());
-		println!("cargo:rerun-if-changed={}", package.join("rust/windbot/libiconv.tbd").display());
-		println!("cargo:rerun-if-env-changed=WINDBOT_MACOS_LINK_CONFIG");
-		let config: OsString = env::var_os("WINDBOT_MACOS_LINK_CONFIG")
-			.ok_or("The macOS cross driver must configure the final linker.")?;
-		println!("cargo:rerun-if-changed={}", PathBuf::from(config).display());
 		validate_architecture(&fs::read(native.join("runtime/libbootstrapperdll.o"))?, rid)?;
-		validate_architecture(&fs::read(native.join("WindBot.o"))?, rid)?;
-		for required in ["WindBot.a", "native-dependencies.txt", "WindBot.aotanywhere-managedcode-start.o", "WindBot.o.aotanywhere-managedcode-end.o", "windbot-gs-pad.o"] {
-			if !native.join(required).is_file() {
-				return Err(format!("Incomplete macOS cross artifact: missing {required}").into());
-			}
-		}
-		// The external linker preserves the ILC object and its managed-code
-		// bookends; bundling it into an rlib would lose that layout contract.
-		if fs::read_to_string(native.join("native-rid.txt"))?.trim() != rid {
-			return Err("The macOS cross artifact RID does not match the Rust target.".into());
-		}
-		println!("cargo:rerun-if-changed={}", native.display());
-		println!("cargo:metadata=macos_cross_native={}", native.display());
+		macos_cross::prepare(&package, &output, &native, rid, &host)?;
 		return Ok(());
 	}
 	let rid_path: PathBuf = native.join("native-rid.txt");
@@ -251,6 +229,12 @@ fn build_from_source(package: &Path, output: &Path, rid: &str, host: &str) -> Re
 		.args(["-c", "Release", "-r", rid, "-p:NativeLib=Static"])
 		.arg("--artifacts-path").arg(output.join("dotnet"))
 		.arg("-o").arg(&publish);
+	if rid.starts_with("osx-") && host.contains("-linux-") {
+		command.args(["-p:WindBotMacCross=true", "-p:StripSymbols=false"]);
+		if env::var_os("WINDBOT_CPP_LIB_CREATOR").is_none() {
+			command.arg("-p:CppLibCreator=llvm-ar");
+		}
+	}
 	if rid.starts_with("linux-bionic-") {
 		let ndk: OsString = env::var_os("ANDROID_NDK_HOME").or_else(|| env::var_os("ANDROID_NDK_ROOT"))
 			.ok_or("Android source builds require ANDROID_NDK_HOME or ANDROID_NDK_ROOT.")?;
