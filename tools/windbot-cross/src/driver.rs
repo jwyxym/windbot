@@ -4,7 +4,7 @@ use std::{
 	ffi::OsString,
 	fs,
 	io,
-	path::{Component, Path, PathBuf},
+	path::{Path, PathBuf},
 	process::{Command, Output},
 	sync::atomic::{AtomicU64, Ordering},
 };
@@ -141,15 +141,19 @@ fn whole_archive(name: &str, directories: &[PathBuf], scratch: &Path, index: usi
 	let members: String = String::from_utf8(listing.stdout).map_err(|error| error.to_string())?;
 	let mut names: BTreeSet<&str> = BTreeSet::new();
 	for member in members.lines() {
-		if Path::new(member).components().count() != 1 || !matches!(Path::new(member).components().next(), Some(Component::Normal(_))) {
-			return Err(format!("Unsafe whole-archive member {member}"));
-		}
 		if !names.insert(member) { return Err(format!("Duplicate whole-archive member {member}")); }
 	}
-	execute(Command::new(archiver).arg("x").arg(&path).current_dir(&directory))?;
 	let mut result: Vec<String> = Vec::new();
 	for member in members.lines().filter(|member: &&str| member.ends_with(".o") || member.ends_with(".obj")) {
-		let input: PathBuf = directory.join(member);
+		// llvm-lib preserves absolute member names. Read their bytes instead of
+		// allowing the archive member name to determine a filesystem path.
+		let object: Output = Command::new(&archiver).arg("pP").arg(&path).arg(member).output()
+			.map_err(|error: io::Error| error.to_string())?;
+		if !object.status.success() || object.stdout.is_empty() {
+			return Err(format!("Cannot read whole-archive member {member}: {}", String::from_utf8_lossy(&object.stderr)));
+		}
+		let input: PathBuf = directory.join(format!("member-{}.obj", result.len()));
+		fs::write(&input, &object.stdout).map_err(|error: io::Error| error.to_string())?;
 		result.push(input.to_str().ok_or("Windows cross inputs must be UTF-8")?.into());
 	}
 	if result.is_empty() { return Err(format!("Whole-archive input has no objects: {}", path.display())); }

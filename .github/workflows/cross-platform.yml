@@ -44,6 +44,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.triple }}
+      - uses: actions/cache/restore@v4
+        id: cargo-cache
+        with:
+          path: target/
+          key: desktop-cross-${{ matrix.host }}-${{ matrix.target }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'WindBot.csproj', '**/*.cs') }}
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -80,6 +85,11 @@ jobs:
           path: artifact/
           if-no-files-found: warn
           retention-days: 7
+      - uses: actions/cache/save@v4
+        if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
+        with:
+          path: target/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   runtime:
     name: run ${{ matrix.host }} to ${{ matrix.target }} ${{ matrix.arch }}
