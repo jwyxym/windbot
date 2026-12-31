@@ -303,6 +303,15 @@ fn build_from_source(package: &Path, output: &Path, rid: &str, host: &str) -> Re
 	if fs::read_to_string(&fingerprint_path).ok().as_deref() == Some(fingerprint.as_str())
 		&& native_outputs_exist(&publish, rid)
 	{
+		if desktop_cross {
+			// Cargo's native output cache can be restored without the NuGet cache.
+			// Final Apple/Windows links still need AotAnywhere's tasks and stubs.
+			let mut restore: Command = Command::new(command.get_program());
+			restore.current_dir(package).arg("restore").arg(package.join("WindBot.csproj"))
+				.args(["-r", rid, "-p:NativeLib=Static", "-p:WindBotCross=true"])
+				.arg("--artifacts-path").arg(output.join("dotnet"));
+			run(&mut restore)?;
+		}
 		eprintln!("Reusing cached WindBot NativeAOT output for {rid}; source inputs and compiler settings are unchanged.");
 		return Ok(publish);
 	}

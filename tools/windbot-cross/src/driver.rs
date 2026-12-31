@@ -73,11 +73,14 @@ fn linux() -> Result<()> {
 		if let Some(path) = argument.to_str().and_then(|argument: &str| argument.strip_prefix("-Wl,")) {
 			if Path::new(path).is_file() { command.arg(path); continue; }
 		}
-		if argument != "-pie" && argument != "-Wl,-pie" && argument != "-Wl,-e0x0" && argument != "-Wl,-e,0x0" {
+		if argument != "-pie" && argument != "-Wl,-pie" && argument != "-Wl,-e0x0" && argument != "-Wl,-e,0x0"
+			&& argument != "-Wl,-z,nostart-stop-gc" {
 			command.arg(argument);
 		}
 	}
-	command.args(["-Wl,-z,nostart-stop-gc", "-Wl,-u,__Module"]);
+	// Zig does not accept -z nostart-stop-gc. AotAnywhere retains this section
+	// by rooting __Module instead, which also works with lld's section GC.
+	command.arg("-Wl,-u,__Module");
 	execute(&mut command)
 }
 

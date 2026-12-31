@@ -44,8 +44,10 @@ jobs:
       - uses: actions/cache/restore@v4
         id: cargo-cache
         with:
-          path: target/
-          key: desktop-cross-${{ inputs.host }}-${{ inputs.target }}-${{ inputs.arch }}-${{ hashFiles('Cargo.lock', 'WindBot.csproj', '**/*.cs') }}
+          path: |
+            target/
+            ~/.nuget/packages/
+          key: desktop-cross-v2-${{ inputs.host }}-${{ inputs.target }}-${{ inputs.arch }}-${{ hashFiles('Cargo.lock', 'WindBot.csproj', '**/*.cs') }}
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -85,7 +87,9 @@ jobs:
       - uses: actions/cache/save@v4
         if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
         with:
-          path: target/
+          path: |
+            target/
+            ~/.nuget/packages/
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   runtime:
