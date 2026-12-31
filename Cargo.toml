@@ -12,6 +12,7 @@ readme = "README.md"
 publish = false
 include = [
 	"/Cargo.toml",
+	"/.cargo/config.*.toml",
 	"/Cargo.lock",
 	"/rust/windbot/build.rs",
 	"/rust/windbot/bootstrap.rs",

@@ -1,0 +1,130 @@
+name: Desktop cross compilation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [experiment/desktop-cross-aotanywhere]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-cross-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: compile ${{ matrix.host }} to ${{ matrix.target }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: linux, target: macos, arch: x64, triple: x86_64-apple-darwin, runner: ubuntu-latest, runtime: macos-latest }
+          - { host: linux, target: macos, arch: arm64, triple: aarch64-apple-darwin, runner: ubuntu-latest, runtime: macos-latest }
+          - { host: linux, target: windows, arch: x64, triple: x86_64-pc-windows-msvc, runner: ubuntu-latest, runtime: windows-latest }
+          - { host: linux, target: windows, arch: arm64, triple: aarch64-pc-windows-msvc, runner: ubuntu-latest, runtime: windows-11-arm }
+          - { host: macos, target: linux, arch: x64, triple: x86_64-unknown-linux-gnu, runner: macos-latest, runtime: ubuntu-latest }
+          - { host: macos, target: linux, arch: arm64, triple: aarch64-unknown-linux-gnu, runner: macos-latest, runtime: ubuntu-24.04-arm }
+          - { host: macos, target: windows, arch: x64, triple: x86_64-pc-windows-msvc, runner: macos-latest, runtime: windows-latest }
+          - { host: macos, target: windows, arch: arm64, triple: aarch64-pc-windows-msvc, runner: macos-latest, runtime: windows-11-arm }
+          - { host: windows, target: linux, arch: x64, triple: x86_64-unknown-linux-gnu, runner: windows-latest, runtime: ubuntu-latest }
+          - { host: windows, target: linux, arch: arm64, triple: aarch64-unknown-linux-gnu, runner: windows-latest, runtime: ubuntu-24.04-arm }
+          - { host: windows, target: macos, arch: x64, triple: x86_64-apple-darwin, runner: windows-latest, runtime: macos-latest }
+          - { host: windows, target: macos, arch: arm64, triple: aarch64-apple-darwin, runner: windows-latest, runtime: macos-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install LLVM on Linux
+        if: matrix.host == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y llvm
+      - name: Install LLVM on macOS
+        if: matrix.host == 'macos'
+        run: |
+          brew install llvm
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+      - name: Prepare LLVM on Windows
+        if: matrix.host == 'windows'
+        shell: pwsh
+        run: |
+          $llvm = 'C:\Program Files\LLVM\bin'
+          if (-not (Test-Path -LiteralPath "$llvm\llvm-ar.exe")) {
+            choco install llvm --yes --no-progress
+          }
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Compile target executable and library example
+        run: |
+          mkdir -p artifact
+          cargo --config .cargo/config.${{ matrix.host }}-to-${{ matrix.target }}.toml build \
+            --release --target ${{ matrix.triple }} --bin winbot --example list 2>&1 | tee artifact/build.log
+          suffix=
+          if [[ '${{ matrix.target }}' == windows ]]; then suffix=.exe; fi
+          cp "target/${{ matrix.triple }}/release/winbot$suffix" "artifact/windbot$suffix"
+          cp "target/${{ matrix.triple }}/release/examples/list$suffix" "artifact/list$suffix"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: cross-${{ matrix.host }}-${{ matrix.target }}-${{ matrix.arch }}
+          path: artifact/
+          if-no-files-found: warn
+          retention-days: 7
+
+  runtime:
+    name: run ${{ matrix.host }} to ${{ matrix.target }} ${{ matrix.arch }}
+    needs: compile
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.runtime }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: linux, target: macos, arch: x64, triple: x86_64-apple-darwin, runner: ubuntu-latest, runtime: macos-latest }
+          - { host: linux, target: macos, arch: arm64, triple: aarch64-apple-darwin, runner: ubuntu-latest, runtime: macos-latest }
+          - { host: linux, target: windows, arch: x64, triple: x86_64-pc-windows-msvc, runner: ubuntu-latest, runtime: windows-latest }
+          - { host: linux, target: windows, arch: arm64, triple: aarch64-pc-windows-msvc, runner: ubuntu-latest, runtime: windows-11-arm }
+          - { host: macos, target: linux, arch: x64, triple: x86_64-unknown-linux-gnu, runner: macos-latest, runtime: ubuntu-latest }
+          - { host: macos, target: linux, arch: arm64, triple: aarch64-unknown-linux-gnu, runner: macos-latest, runtime: ubuntu-24.04-arm }
+          - { host: macos, target: windows, arch: x64, triple: x86_64-pc-windows-msvc, runner: macos-latest, runtime: windows-latest }
+          - { host: macos, target: windows, arch: arm64, triple: aarch64-pc-windows-msvc, runner: macos-latest, runtime: windows-11-arm }
+          - { host: windows, target: linux, arch: x64, triple: x86_64-unknown-linux-gnu, runner: windows-latest, runtime: ubuntu-latest }
+          - { host: windows, target: linux, arch: arm64, triple: aarch64-unknown-linux-gnu, runner: windows-latest, runtime: ubuntu-24.04-arm }
+          - { host: windows, target: macos, arch: x64, triple: x86_64-apple-darwin, runner: windows-latest, runtime: macos-latest }
+          - { host: windows, target: macos, arch: arm64, triple: aarch64-apple-darwin, runner: windows-latest, runtime: macos-latest }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: cross-${{ matrix.host }}-${{ matrix.target }}-${{ matrix.arch }}
+          path: artifact
+      - name: Prepare Rosetta for Intel artifacts
+        if: matrix.target == 'macos' && matrix.arch == 'x64'
+        run: |
+          if [[ "$(uname -m)" == arm64 ]] && ! arch -x86_64 /usr/bin/true; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Run NativeAOT and server smoke checks
+        env:
+          PYTHONUTF8: '1'
+        run: python .github/scripts/cross-smoke.py artifact
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: runtime-logs-${{ matrix.host }}-${{ matrix.target }}-${{ matrix.arch }}
+          path: artifact/*.log
+          if-no-files-found: ignore

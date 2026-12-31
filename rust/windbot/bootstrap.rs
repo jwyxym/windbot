@@ -23,7 +23,8 @@ pub fn prepare(package: &Path, output: &Path, host: &str) -> Result<()> {
     }
     fs::create_dir_all(&directory)?;
     let directory = directory.canonicalize()?;
-    let executable = directory.join("windbot-cross-linker");
+    let suffix: &str = if host.contains("-windows-") { ".exe" } else { "" };
+    let executable: PathBuf = directory.join(format!("windbot-cross-linker{suffix}"));
     let stamp = directory.join(".windbot-cross-linker.fingerprint");
     // Missing/deleted helper must invalidate an otherwise cached build script.
     println!("cargo:rerun-if-changed={}", executable.display());
@@ -33,7 +34,7 @@ pub fn prepare(package: &Path, output: &Path, host: &str) -> Result<()> {
     if !version.status.success() { return Err("Cannot query host Rust compiler".into()); }
     let mut hash = DefaultHasher::new();
     host.hash(&mut hash); version.stdout.hash(&mut hash);
-    for name in ["linker.rs", "common.rs"] {
+    for name in ["linker.rs", "common.rs", "driver.rs"] {
         let path = source.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
         fs::read(&path)?.hash(&mut hash);
@@ -57,13 +58,14 @@ pub fn prepare(package: &Path, output: &Path, host: &str) -> Result<()> {
         return Err(format!("Refusing to overwrite unowned executable {}", executable.display()).into());
     }
     // Compile in OUT_DIR, then atomically publish on the tools filesystem.
-    let build = output.join("windbot-cross-linker-host");
+    let build: PathBuf = output.join(format!("windbot-cross-linker-host{suffix}"));
     let result = Command::new(&rustc).args(["--edition=2021", "--crate-name", "windbot_cross_linker", "--target", host, "-O"])
         .arg(source.join("linker.rs")).arg("-o").arg(&build).output()?;
     if !result.status.success() { return Err(format!("Host linker bootstrap failed:\n{}", String::from_utf8_lossy(&result.stderr)).into()); }
     let temporary = directory.join(format!(".windbot-cross-linker-{}.tmp", std::process::id()));
     if temporary.exists() { return Err(format!("Unexpected bootstrap temporary file {}", temporary.display()).into()); }
     fs::copy(&build, &temporary)?;
+    if host.contains("-windows-") && executable.exists() { fs::remove_file(&executable)?; }
     fs::rename(&temporary, &executable)?;
     fs::write(&stamp, fingerprint)?;
     Ok(())

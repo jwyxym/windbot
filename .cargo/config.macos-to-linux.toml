@@ -1,0 +1,42 @@
+# Host: macos. Target: linux. Select with cargo --config .cargo/config.macos-to-linux.toml.
+
+[target.x86_64-unknown-linux-gnu]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+rustflags = ["-C","link-arg=--target=x86_64-linux-gnu","-C","link-arg=-Wl,-z,nostart-stop-gc"]
+
+[target.x86_64-unknown-linux-musl]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+rustflags = ["-C","link-arg=--target=x86_64-linux-musl","-C","link-arg=-Wl,-z,nostart-stop-gc"]
+
+[target.aarch64-unknown-linux-gnu]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+rustflags = ["-C","link-arg=--target=aarch64-linux-gnu","-C","link-arg=-Wl,-z,nostart-stop-gc"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+rustflags = ["-C","link-arg=--target=aarch64-linux-musl","-C","link-arg=-Wl,-z,nostart-stop-gc"]
+
+[env]
+WINDBOT_CROSS_HOST = "macos"
+WINDBOT_CROSS_OS = "linux"
+WINDBOT_CROSS_TOOLS_DIR = { value = "target/windbot-cross-tools", relative = true }
+CC_x86_64_unknown_linux_gnu = "zig cc"
+CXX_x86_64_unknown_linux_gnu = "zig c++"
+CFLAGS_x86_64_unknown_linux_gnu = "--target=x86_64-linux-gnu -fno-sanitize=undefined"
+CXXFLAGS_x86_64_unknown_linux_gnu = "--target=x86_64-linux-gnu -fno-sanitize=undefined"
+AR_x86_64_unknown_linux_gnu = "llvm-ar"
+CC_x86_64_unknown_linux_musl = "zig cc"
+CXX_x86_64_unknown_linux_musl = "zig c++"
+CFLAGS_x86_64_unknown_linux_musl = "--target=x86_64-linux-musl -fno-sanitize=undefined"
+CXXFLAGS_x86_64_unknown_linux_musl = "--target=x86_64-linux-musl -fno-sanitize=undefined"
+AR_x86_64_unknown_linux_musl = "llvm-ar"
+CC_aarch64_unknown_linux_gnu = "zig cc"
+CXX_aarch64_unknown_linux_gnu = "zig c++"
+CFLAGS_aarch64_unknown_linux_gnu = "--target=aarch64-linux-gnu -fno-sanitize=undefined"
+CXXFLAGS_aarch64_unknown_linux_gnu = "--target=aarch64-linux-gnu -fno-sanitize=undefined"
+AR_aarch64_unknown_linux_gnu = "llvm-ar"
+CC_aarch64_unknown_linux_musl = "zig cc"
+CXX_aarch64_unknown_linux_musl = "zig c++"
+CFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -fno-sanitize=undefined"
+CXXFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -fno-sanitize=undefined"
+AR_aarch64_unknown_linux_musl = "llvm-ar"

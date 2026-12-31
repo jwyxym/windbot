@@ -1,6 +1,6 @@
 <Project>
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
-  <Import Project="Sdk.props" Sdk="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotMacCross)' == 'true'" />
+  <Import Project="Sdk.props" Sdk="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotCross)' == 'true' or '$(WindBotMacCross)' == 'true'" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -42,5 +42,5 @@
                       Overwrite="true" />
   </Target>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
-  <Import Project="Sdk.targets" Sdk="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotMacCross)' == 'true'" />
+  <Import Project="Sdk.targets" Sdk="StuDev.AotAnywhere" Version="1.2.1" Condition="'$(WindBotCross)' == 'true' or '$(WindBotMacCross)' == 'true'" />
 </Project>

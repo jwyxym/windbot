@@ -1,4 +1,4 @@
-//! Linux -> macOS NativeAOT staging for the Cargo build script.
+//! Linux/Windows -> macOS NativeAOT staging for the Cargo build script.
 //! All Zig-specific changes are made to copies, never the publish artifact.
 use std::{
     env,
@@ -14,29 +14,32 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 /// Prepare the linker's private inputs after the parent validates the target,
 /// artifact RID and Mach-O bootstrapper architecture/platform.
 pub fn prepare(package: &Path, output: &Path, native: &Path, rid: &str, host: &str) -> Result<()> {
-    if !host.contains("-linux-") || !matches!(rid, "osx-x64" | "osx-arm64") {
-        return Err("macOS cross staging requires Linux and osx-x64 or osx-arm64".into());
+    if !(host.contains("-linux-") || host.contains("-windows-")) || !matches!(rid, "osx-x64" | "osx-arm64") {
+        return Err("macOS cross staging requires Linux/Windows and osx-x64 or osx-arm64".into());
     }
-    let host_arch = if host.starts_with("aarch64-") {
+    let host_arch: &str = if host.starts_with("aarch64-") {
         "arm64"
     } else if host.starts_with("x86_64-") {
         "x64"
     } else {
         return Err(format!("Unsupported macOS cross toolchain host: {host}").into());
     };
-    for key in ["NUGET_PACKAGES", "HOME", "WINDBOT_ZIG", "WINDBOT_DOTNET", "PATH", "AOTANYWHERE_APPLE_SYSROOT"] {
+    for key in ["NUGET_PACKAGES", "HOME", "USERPROFILE", "WINDBOT_ZIG", "WINDBOT_DOTNET", "PATH", "AOTANYWHERE_APPLE_SYSROOT"] {
         println!("cargo:rerun-if-env-changed={key}");
     }
     let packages = match env::var_os("NUGET_PACKAGES") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env::var_os("HOME").ok_or("Set NUGET_PACKAGES or HOME to locate the restored macOS cross toolchain")?).join(".nuget/packages"),
+        None => PathBuf::from(env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))
+            .ok_or("Set NUGET_PACKAGES, HOME or USERPROFILE to locate the restored macOS cross toolchain")?).join(".nuget/packages"),
     };
+    let host_os: &str = if host.contains("-windows-") { "win" } else { "linux" };
+    let zig_name: &str = if host.contains("-windows-") { "zig.exe" } else { "zig" };
     let aot = packages.join("studev.aotanywhere/1.2.1/build");
     let tasks = required_file(&aot.join("tasks/AotAnywhere.Tasks.dll"))?;
     let zig = match env::var_os("WINDBOT_ZIG") {
         Some(path) => executable(&path, None)?,
         None => executable(OsStr::new("zig"),
-            Some(&packages.join(format!("vezel.zig.toolsets.linux-{host_arch}/0.17.1.1/tools/zig"))))?,
+            Some(&packages.join(format!("vezel.zig.toolsets.{host_os}-{host_arch}/0.17.1.1/tools/{zig_name}"))))?,
     };
     let dotnet = executable(env::var_os("WINDBOT_DOTNET").as_deref().unwrap_or_else(|| OsStr::new("dotnet")), None)?;
     let ar = executable(OsStr::new("llvm-ar"), None)?;
@@ -138,7 +141,7 @@ fn watch(path: &Path) -> Result<()> {
 
 fn required_file(path: &Path) -> Result<PathBuf> {
     if !path.is_file() {
-        return Err(format!("Missing macOS cross input {}. Source builds restore studev.aotanywhere 1.2.1 and vezel.zig.toolsets.linux-<host> 0.17.1.1; prebuilt builds require these toolchain packages already present in NUGET_PACKAGES (or HOME/.nuget/packages).", path.display()).into());
+        return Err(format!("Missing macOS cross input {}. Restore StuDev.AotAnywhere 1.2.1 and the host Zig 0.17.1.1 package, or set the executable overrides. Prebuilt libraries do not include these tools.", path.display()).into());
     }
     Ok(path.canonicalize()?)
 }
@@ -156,6 +159,10 @@ fn executable(name: &OsStr, fallback: Option<&Path>) -> Result<PathBuf> {
             let candidate = directory.join(path);
             if candidate.is_file() {
                 return Ok(candidate.canonicalize()?);
+            }
+            if cfg!(windows) {
+                let candidate: PathBuf = candidate.with_extension("exe");
+                if candidate.is_file() { return Ok(candidate.canonicalize()?); }
             }
         }
     }
