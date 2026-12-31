@@ -13,13 +13,6 @@ type Result<T> = std::result::Result<T, String>;
 static NEXT_LINK: AtomicU64 = AtomicU64::new(0);
 
 pub fn run() -> Result<()> {
-	if let Some(zig) = env::var_os("WINDBOT_ZIG_FORWARD_TO") {
-		let mut args: Vec<OsString> = env::args_os().skip(1).collect();
-		if args.first().is_some_and(|argument: &OsString| argument == "cc") {
-			args.insert(1, OsString::from("-rtlib=none"));
-		}
-		return execute(Command::new(zig).args(args));
-	}
 	if let Ok(host) = env::var("WINDBOT_CROSS_HOST") {
 		if host != env::consts::OS {
 			return Err(format!("This cross configuration requires a {host} host, got {}", env::consts::OS));
@@ -175,6 +168,28 @@ fn whole_archive(name: &str, directories: &[PathBuf], scratch: &Path, index: usi
 	Ok(result)
 }
 
+fn compiler_builtins(archive: &str, scratch: &Path, index: usize) -> Result<String> {
+	let objects: Vec<String> = whole_archive(archive, &[], scratch, index)?;
+	let input: PathBuf = scratch.join("rust-builtins-original.rlib");
+	let output: PathBuf = scratch.join("rust-builtins.rlib");
+	let archiver: OsString = env::var_os("WINDBOT_LLVM_AR").unwrap_or_else(|| "llvm-ar".into());
+	execute(Command::new(archiver).arg("crs").arg(&input).args(&objects))?;
+	let symbols: Output = Command::new("llvm-nm").args(["--defined-only", "--format=posix"])
+		.arg(&input).output().map_err(|error: io::Error| error.to_string())?;
+	if !symbols.status.success() { return Err(String::from_utf8_lossy(&symbols.stderr).into_owned()); }
+	let text: String = String::from_utf8(symbols.stdout).map_err(|error| error.to_string())?;
+	let names: BTreeSet<&str> = text.lines().filter_map(|line: &str| line.split_whitespace().next())
+		.filter(|name: &&str| name.starts_with(".weak.") && name.ends_with(".default")).collect();
+	let mut command: Command = Command::new("llvm-objcopy");
+	for name in names {
+		// COFF weak aliases refer to their fallback by symbol index. Only give
+		// Rust's internal fallback a distinct name; public weak symbols stay intact.
+		command.arg(format!("--redefine-sym={name}=.weak.windbot_rust.{}", &name[6..]));
+	}
+	execute(command.arg(&input).arg(&output))?;
+	Ok(output.to_str().ok_or("Windows cross inputs must be UTF-8")?.into())
+}
+
 fn windows() -> Result<()> {
 	if env::consts::OS == "windows" { return Err("Use the native MSVC linker on Windows".into()); }
 	let raw: Vec<String> = env::args_os().skip(1).map(|argument: OsString| argument.into_string()
@@ -199,6 +214,9 @@ fn windows() -> Result<()> {
 			inputs.extend(whole_archive(&argument[14..], &directories, &scratch.0, inputs.len())?);
 		} else if argument.eq_ignore_ascii_case("/WHOLEARCHIVE") {
 			return Err("Global /WHOLEARCHIVE is unsupported; specify an archive path".into());
+		} else if Path::new(argument).file_name().and_then(|name| name.to_str())
+			.is_some_and(|name: &str| name.starts_with("libcompiler_builtins-") && name.ends_with(".rlib")) {
+			inputs.push(compiler_builtins(argument, &scratch.0, inputs.len())?);
 		} else { inputs.push(argument.clone()); }
 	}
 	let aot: PathBuf = packages()?.join("studev.aotanywhere/1.2.1/build");
@@ -206,12 +224,6 @@ fn windows() -> Result<()> {
 	let glue: PathBuf = aot.join("aotanywhere-msvc-glue.c");
 	if !tasks.is_file() || !glue.is_file() { return Err("Restore StuDev.AotAnywhere 1.2.1 for the Windows RID before cross linking".into()); }
 	let zig: PathBuf = checked_zig()?;
-	// Rust already supplies compiler_builtins. AotAnywhere's task owns the
-	// Windows CRT glue and optimization passes; this copy of the same Rust
-	// driver forwards its Zig commands without adding a second compiler_rt.
-	let zig_driver: PathBuf = scratch.0.join("windbot-zig");
-	fs::copy(env::current_exe().map_err(|error: io::Error| error.to_string())?, &zig_driver)
-		.map_err(|error: io::Error| error.to_string())?;
 	let mut project: String = format!("<Project><UsingTask TaskName=\"AotAnywhere.Tasks.AotAnywhereWindowsLink\" AssemblyFile=\"{}\"/><ItemGroup>", xml(&msbuild(&tasks.to_string_lossy())));
 	for input in &inputs {
 		// Task items are response-file lines, so keep each argument quoted and
@@ -222,10 +234,9 @@ fn windows() -> Result<()> {
 		project.push_str(&format!("<LinkArgument Include=\"{}\"/>", xml(&escaped)));
 	}
 	project.push_str(&format!("</ItemGroup><Target Name=\"Link\"><AotAnywhereWindowsLink MsvcArgs=\"@(LinkArgument)\" ZigExe=\"{}\" SupportDir=\"{}\" GlueSource=\"{}\"/></Target></Project>",
-		xml(&msbuild(&zig_driver.to_string_lossy())), xml(&msbuild(&scratch.0.to_string_lossy())), xml(&msbuild(&glue.to_string_lossy()))));
+		xml(&msbuild(&zig.to_string_lossy())), xml(&msbuild(&scratch.0.to_string_lossy())), xml(&msbuild(&glue.to_string_lossy()))));
 	let project_path: PathBuf = scratch.0.join("windows-link.proj");
 	fs::write(&project_path, project).map_err(|error: io::Error| error.to_string())?;
 	let dotnet: OsString = env::var_os("WINDBOT_DOTNET").unwrap_or_else(|| "dotnet".into());
-	execute(Command::new(dotnet).arg("msbuild").arg(&project_path).args(["-nologo", "-t:Link"])
-		.env("WINDBOT_ZIG_FORWARD_TO", zig))
+	execute(Command::new(dotnet).arg("msbuild").arg(&project_path).args(["-nologo", "-t:Link"]))
 }

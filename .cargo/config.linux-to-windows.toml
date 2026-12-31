@@ -2,11 +2,11 @@
 
 [target.x86_64-pc-windows-msvc]
 linker = "target/windbot-cross-tools/windbot-cross-linker"
-rustflags = ["-C","target-feature=+crt-static","-C","link-arg=--target=x86_64-windows-gnu"]
+rustflags = ["-C","target-feature=+crt-static","-C","panic=abort","-C","link-arg=--target=x86_64-windows-gnu"]
 
 [target.aarch64-pc-windows-msvc]
 linker = "target/windbot-cross-tools/windbot-cross-linker"
-rustflags = ["-C","target-feature=+crt-static","-C","link-arg=--target=aarch64-windows-gnu"]
+rustflags = ["-C","target-feature=+crt-static","-C","panic=abort","-C","link-arg=--target=aarch64-windows-gnu"]
 
 [env]
 WINDBOT_CROSS_HOST = "linux"
