@@ -126,59 +126,60 @@ The cache evicts the oldest completed entries first when either limit is exceede
 
 ## Native build and linking
 
-### Linux to macOS with Cargo
+### Desktop cross compilation
 
-No Python build script is required. `build.rs` automatically compiles the C# engine for Cargo's target and prepares native inputs. Install .NET 10, Rust 1.85+, LLVM (`llvm-ar`), Zig **0.17.1** on PATH. No `cargo install` or separate WindBot tool build is needed:
+The default `.cargo/config.toml` keeps only the Windows static CRT settings. Native builds use the host toolchain. Cross builds explicitly select one of the following files, so Zig settings do not affect native macOS builds.
 
-```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-```
+| Host | Target | Cargo configuration |
+| --- | --- | --- |
+| Linux | macOS | [config.linux-to-macos.toml](.cargo/config.linux-to-macos.toml) |
+| Linux | Windows | [config.linux-to-windows.toml](.cargo/config.linux-to-windows.toml) |
+| macOS | Linux | [config.macos-to-linux.toml](.cargo/config.macos-to-linux.toml) |
+| macOS | Windows | [config.macos-to-windows.toml](.cargo/config.macos-to-windows.toml) |
+| Windows | Linux | [config.windows-to-linux.toml](.cargo/config.windows-to-linux.toml) |
+| Windows | macOS | [config.windows-to-macos.toml](.cargo/config.windows-to-macos.toml) |
 
-This repository includes the Linux-to-macOS toolchain settings in `.cargo/config.toml`. External applications must add the following settings to their own `.cargo/config.toml`. These macOS target settings select the Linux cross toolchain; when building on macOS itself, override the linker, C compiler, C flags and archiver with the native Apple toolchain.
-
-```toml
-[target.aarch64-apple-darwin]
-linker = "target/windbot-cross-tools/windbot-cross-linker"
-
-[target.x86_64-apple-darwin]
-linker = "target/windbot-cross-tools/windbot-cross-linker"
-
-[env]
-WINDBOT_CROSS_TOOLS_DIR = { value = "target/windbot-cross-tools", relative = true }
-CC_aarch64_apple_darwin = "zig cc"
-CC_x86_64_apple_darwin = "zig cc"
-CFLAGS_aarch64_apple_darwin = "--target=aarch64-macos.13.0 -fno-sanitize=undefined"
-CFLAGS_x86_64_apple_darwin = "--target=x86_64-macos.13.0 -fno-sanitize=undefined"
-AR_aarch64_apple_darwin = "llvm-ar"
-AR_x86_64_apple_darwin = "llvm-ar"
-MACOSX_DEPLOYMENT_TARGET = "13.0"
-```
-
-Now build this crate normally:
+Each file covers x64 and ARM64. Linux targets include glibc and musl. Install .NET 10, the desired Rust target, Zig **0.17.1** and LLVM tools (`llvm-ar`, `llvm-nm`, `llvm-objcopy`, and `llvm-lib` for Windows targets). Put Zig and LLVM on PATH. Select one configuration per Cargo invocation. For example, on Linux:
 
 ```sh
-cargo build --release --target aarch64-apple-darwin
-cargo build --release --target x86_64-apple-darwin
+rustup target add aarch64-apple-darwin
+cargo --config .cargo/config.linux-to-macos.toml build --release --target aarch64-apple-darwin
 ```
 
-External projects use the same toolchain configuration and an ordinary dependency; no host `build.rs`, Python driver, manually generated link JSON or WindBot-specific Cargo wrapper is needed:
+On Windows, building a Linux x64 executable:
+
+```sh
+rustup target add x86_64-unknown-linux-gnu
+cargo --config .cargo/config.windows-to-linux.toml build --release --target x86_64-unknown-linux-gnu
+```
+
+On macOS, building a Windows x64 executable:
+
+```sh
+rustup target add x86_64-pc-windows-msvc
+cargo --config .cargo/config.macos-to-windows.toml build --release --target x86_64-pc-windows-msvc
+```
+
+Configuration files validate their host and destination OS. Run Cargo from the application/workspace root. For a third-party Rust application, copy the appropriate configuration into that application's `.cargo/` directory and select it with `--config`. Cargo does not inherit configuration from library dependencies. Add the ordinary dependency:
 
 ```toml
 [dependencies]
 windbot-rs = { git = "https://github.com/jwyxym/windbot", branch = "windbot-rs", default-features = false, features = ["link-native"] }
 ```
 
-Cargo configuration belongs to the final application, not a library dependency. Invoke Cargo from that config's project/workspace root so it is discovered. With this explicit opt-in, `build.rs` uses the active host Rust compiler to build the bundled std-only linker into `target/windbot-cross-tools`; it does not invoke Cargo recursively or install anything globally. The tools directory setting and linker path must point to the same location. Cargo resolves these config-relative paths from the project root; a custom Cargo `--target-dir` does not change the explicitly configured tools location.
+`build.rs` automatically enables [AotAnywhere 1.2.1](https://github.com/StuDevLabs/AotAnywhere) for cross-OS desktop source builds. It compiles the Rust linker for the current host into `target/windbot-cross-tools`, with an `.exe` suffix on Windows. It does not invoke Cargo recursively. C/C++ dependencies use `zig cc`/`zig c++` independently, so they do not wait for WindBot's build script. No Shell dispatch scripts are required.
 
-The generated linker is needed only at final target linking, after WindBot's build script. C dependencies compile independently through `zig cc` with target-specific CFLAGS, avoiding dependency build-order races. Projects with unrelated target binaries/shared libraries linked before WindBot may require a separately prepared linker; the automatic bootstrap requires WindBot to be built before any target that uses its linker. The helper is cached with a source/compiler fingerprint, safely published under a directory lock, and recreated when deleted. A crashed bootstrap can leave a lock directory; after ensuring no build is running, remove the lock named in its error. Existing unowned executables are not overwritten. The explicitly selected tools directory is the only generated location outside Cargo's OUT_DIR.
+The target linker must run after WindBot's build script. A project with unrelated target binaries or shared libraries linked earlier may need to prepare the standalone `tools/windbot-cross` tool in advance. The generated tool is cached using its sources and host compiler version. A crashed bootstrap may leave the lock directory named in its error; remove it after confirming that no build is running.
 
-Zig must be on PATH for `CC="zig cc"`; `WINDBOT_ZIG` alone does not configure C dependencies. The existing optional `cargo install --path tools/windbot-cross` interface remains available for users who prefer a preinstalled linker, but is not needed for the config above.
+For macOS targets, the linker stages copies of the NativeAOT objects, preserves managed-code boundaries, uses AotAnywhere's Apple fixups and links against its bundled system stubs. The minimum target is macOS 13.0. Additional application frameworks may require a full SDK through `AOTANYWHERE_APPLE_SYSROOT`. Signing and notarization are separate release steps.
 
-The native build lives under Cargo's `OUT_DIR`. A transitive native marker library carries its search directory through the Rust dependency graph. The Rust linker tool finds the marker's configuration, preserves the ILC object's managed-code bookends, links the NativeAOT runtime, and runs the x64 EH fix once per fresh link. Ordinary C compiler probes do not inject WindBot. AotAnywhere 1.2.1 is enabled only for Linux-to-macOS builds. `WindBot.a` remains unchanged; Zig-specific GC/unboxing fixups use a staged extracted object.
+For Linux targets, the linker uses Zig's glibc or musl sysroot and retains NativeAOT's module section. NativeAOT's bundled LLVM unwinder symbols are renamed in copies of its native inputs, so Rust and NativeAOT can retain their own unwinders without duplicate definitions. Additional native dependencies must supply target-compatible libraries. The configurations use Zig's default libc versions.
 
-`WINDBOT_NATIVE_DIR` and `WINDBOT_NATIVE_ARCHIVE` can select matching original NativeAOT artifacts. Cross linking still requires the pinned Zig and AotAnywhere task/sysroot packages; source builds restore these automatically. For a clean prebuilt-only machine, first restore `WindBot.csproj` with `-p:WindBotMacCross=true -r osx-arm64` (or `osx-x64`), without compiling C#. Set `NUGET_PACKAGES` consistently if relocating that cache. Apple stubs cover .NET's system imports; `AOTANYWHERE_APPLE_SYSROOT` can select a compatible legally obtained full SDK for additional dependencies. iOS still requires the original macOS toolchain path.
+For Windows targets, Rust uses the `*-pc-windows-msvc` targets. The final linker delegates MSVC argument translation and MSVC/MinGW CRT glue to AotAnywhere's Windows link task. A small Microsoft-ABI C++ object supplies the `type_info` metadata used by Rust's MSVC exception descriptors. The runtime checks exercise Rust panic catching after NativeAOT initialization. Rust's internal COFF weak-fallback symbols are renamed in a temporary compiler-builtins archive to avoid collisions with Zig's runtime. Whole-archive inputs are extracted first so NativeAOT initialization objects remain included. Final Windows cross linking requires .NET 10 even when using a prebuilt WindBot library. Programs using further MSVC-specific native dependencies need their own compatible libraries and runtime validation.
 
-Outputs target macOS 13.0+. Developer ID signing and notarization are not performed. CI compiles both macOS architectures on Linux, then packages the executable and original NativeAOT static library/dependencies using the existing release naming.
+`WINDBOT_NATIVE_DIR` and `WINDBOT_NATIVE_ARCHIVE` still select matching prebuilt NativeAOT artifacts. Apple and Windows cross links also require AotAnywhere's tasks and support files. Restore them beforehand with `dotnet restore WindBot.csproj -p:WindBotCross=true -r RID`, using the destination RID, such as `osx-arm64` or `win-x64`. Use the same `NUGET_PACKAGES` directory for restore and linking. `WINDBOT_ZIG` selects Zig for WindBot's linker; the C/C++ compiler settings still require `zig` on PATH.
+
+The existing release workflow cross-compiles macOS from Linux using its explicit configuration. Initial experimental validation compiled all six directions for x64 and ARM64. Runtime checks passed for Linux and Windows destinations, including Rust panic catching and SQLite/FFI/HTTP startup with 8192 synthetic cards. The four macOS-destination runtime jobs were cancelled. Linux checks used glibc; the additional musl configurations have not been runtime-validated. Runtime validation on the destination OS is required for each cross-built artifact. iOS and Android keep their existing Xcode and NDK build paths.
 
 Maintain the AOT-safe registry in `Game/AI/DecksManager.Registry.cs` alongside the deck attributes. See `AGENTS.md` for AI development guidance.
 
@@ -207,9 +208,9 @@ All .NET intermediates and published native files are written under Cargo's `OUT
 
 Unchanged C# inputs do not trigger another `dotnet publish`. Cargo watches source/resource inputs and compiler environment settings, and the build script does not watch its own generated native files. If the script reruns, a content fingerprint of C# inputs, resources and publish settings reuses complete cached native output when unchanged, including when an input is touched without changing its contents. Rust-only source edits do not require republishing C#. A different target/build-output directory or cleared native outputs requires a fresh native build. Clear the Cargo outputs when deliberately forcing a rebuild after an SDK/toolchain upgrade.
 
-To use existing CI artifacts without running .NET, set `WINDBOT_NATIVE_DIR` to an absolute path containing extracted `WindBot.a` (Windows: `WindBot.lib`), `runtime/` and `native-dependencies.txt`, or set `WINDBOT_NATIVE_ARCHIVE` to the absolute path of a matching `windbot-<RID>-static.zip`. The directory override takes precedence over the ZIP override. ZIPs are extracted under `OUT_DIR` using Windows tar or Unix unzip. The script checks native object architectures, the Apple platform and optional `native-rid.txt`, reads `native-dependencies.txt`, and adds the listed system libraries and Apple frameworks. Use artifacts from a trusted build.
+For native builds, to use existing CI artifacts without running .NET, set `WINDBOT_NATIVE_DIR` to an absolute path containing extracted `WindBot.a` (Windows: `WindBot.lib`), `runtime/` and `native-dependencies.txt`, or set `WINDBOT_NATIVE_ARCHIVE` to the absolute path of a matching `windbot-<RID>-static.zip`. The directory override takes precedence over the ZIP override. ZIPs are extracted under `OUT_DIR` using Windows tar or Unix unzip. The script checks native object architectures, the Apple platform and optional `native-rid.txt`, reads `native-dependencies.txt`, and adds the listed system libraries and Apple frameworks. Use artifacts from a trusted build.
 
-Install the matching Rust target and select it using Cargo's `--target`. Apple targets require a macOS host with Xcode command line tools; the script selects the macOS/device/simulator SDK and its Swift library search path. Windows requires MSVC and `RUSTFLAGS="-C target-feature=+crt-static"` for the whole consuming application. Linux and Android require a linker/sysroot matching the target; configure Cargo's target linker separately (Android: NDK clang). Android source builds locate the NDK through `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` and pass its clang, llvm-ar and sysroot to .NET. Rust dependencies that compile C/C++ also need the target-specific `CC`, `CXX` and `AR` variables, as configured in CI. To select the Rust native-object archiver, set `AR_<target_with_underscores>`, `TARGET_AR` or `AR`; otherwise the script uses LLVM ar, MSVC lib.exe or system ar.
+Install the matching Rust target and select it using Cargo's `--target`. Native Apple builds and iOS targets require Xcode command line tools; desktop cross builds use the configurations above. The native Apple path selects its SDK and Swift library search path. Native Windows builds require MSVC and `RUSTFLAGS="-C target-feature=+crt-static"` for the whole consuming application. Linux and Android require a linker/sysroot matching the target; configure Cargo's target linker separately (Android: NDK clang). Android source builds locate the NDK through `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` and pass its clang, llvm-ar and sysroot to .NET. Rust dependencies that compile C/C++ also need the target-specific `CC`, `CXX` and `AR` variables, as configured in CI. To select the Rust native-object archiver, set `AR_<target_with_underscores>`, `TARGET_AR` or `AR`; otherwise the script uses LLVM ar, MSVC lib.exe or system ar.
 
 Advanced source-build overrides are `WINDBOT_DOTNET` (dotnet executable), `WINDBOT_CPP_COMPILER`, `WINDBOT_CPP_LIB_CREATOR` and `WINDBOT_SYSROOT` (MSBuild native toolchain properties). Rust source and examples are configured by the root `Cargo.toml`; the former `rust/windbot/Cargo.toml` has moved to the root.
 

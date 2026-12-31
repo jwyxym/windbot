@@ -55,7 +55,7 @@ fn tokenize(data: &[u8]) -> Result<Vec<OsString>> {
     if started { args.push(os(word)?); }
     Ok(args)
 }
-fn expand(args: Vec<OsString>, stack: &mut BTreeSet<PathBuf>) -> Result<Vec<OsString>> {
+pub(crate) fn expand(args: Vec<OsString>, stack: &mut BTreeSet<PathBuf>) -> Result<Vec<OsString>> {
     let mut out = Vec::new();
     for arg in args {
         if let Some(name) = suffix(&arg, b"@") {
@@ -190,19 +190,20 @@ impl Config {
         if p.is_absolute() || ((key == "dotnet" || key == "zig") && p.components().count() == 1) { Ok(p) } else { Ok(self.base.join(p)) }
     }
 }
-fn zig() -> Result<PathBuf> {
+pub(crate) fn zig() -> Result<PathBuf> {
     if let Some(p) = env::var_os("WINDBOT_ZIG") { return Ok(p.into()); }
     if let Some(paths) = env::var_os("PATH") {
         for directory in env::split_paths(&paths) {
-            let candidate = directory.join("zig");
+            let candidate: PathBuf = directory.join(if env::consts::OS == "windows" { "zig.exe" } else { "zig" });
             if candidate.is_file() { return Ok(candidate); }
         }
     }
-    let packages = if let Some(p) = env::var_os("NUGET_PACKAGES") { PathBuf::from(p) }
-        else { PathBuf::from(env::var_os("HOME").ok_or("set WINDBOT_ZIG, NUGET_PACKAGES, or HOME")?).join(".nuget/packages") };
+    let packages: PathBuf = if let Some(p) = env::var_os("NUGET_PACKAGES") { PathBuf::from(p) }
+        else { PathBuf::from(env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).ok_or("set WINDBOT_ZIG, NUGET_PACKAGES, HOME or USERPROFILE")?).join(".nuget/packages") };
     let arch = match env::consts::ARCH { "aarch64" => "arm64", "x86_64" => "x64", a => return Err(format!("unsupported Zig host architecture: {a}; set WINDBOT_ZIG")) };
-    let host = match env::consts::OS { "linux" => "linux", "macos" => "osx", a => return Err(format!("unsupported Zig host OS: {a}; set WINDBOT_ZIG")) };
-    let p = packages.join(format!("vezel.zig.toolsets.{host}-{arch}/0.17.1.1/tools/zig"));
+    let host: &str = match env::consts::OS { "linux" => "linux", "macos" => "osx", "windows" => "win", a => return Err(format!("unsupported Zig host OS: {a}; set WINDBOT_ZIG")) };
+    let executable: &str = if env::consts::OS == "windows" { "zig.exe" } else { "zig" };
+    let p: PathBuf = packages.join(format!("vezel.zig.toolsets.{host}-{arch}/0.17.1.1/tools/{executable}"));
     if !p.is_file() { return Err(format!("Zig not found at {}; set WINDBOT_ZIG or restore the pinned NuGet toolset first", p.display())); }
     Ok(p)
 }

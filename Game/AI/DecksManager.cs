@@ -33,7 +33,7 @@ namespace WindBot.Game.AI
 
             RegisterDecks();
 
-            Logger.WriteLine("Decks initialized, " + _decks.Count + " found.");
+            Logger.DebugWriteLine("Decks initialized, " + _decks.Count + " found.");
         }
 
         private static void RegisterDeck(string name, DeckInstance deck)

@@ -12,10 +12,12 @@ readme = "README.md"
 publish = false
 include = [
 	"/Cargo.toml",
+	"/.cargo/config.*.toml",
 	"/Cargo.lock",
 	"/rust/windbot/build.rs",
 	"/rust/windbot/bootstrap.rs",
 	"/rust/windbot/macos_cross.rs",
+	"/rust/windbot/elf_cross.rs",
 	"/rust/windbot/macos-cross.proj",
 	"/rust/windbot/libiconv.tbd",
 	"/rust/windbot/src/**",

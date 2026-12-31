@@ -1,0 +1,24 @@
+# Host: linux. Target: windows. Select with cargo --config .cargo/config.linux-to-windows.toml.
+
+[target.x86_64-pc-windows-msvc]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+rustflags = ["-C","target-feature=+crt-static","-C","link-arg=--target=x86_64-windows-gnu"]
+
+[target.aarch64-pc-windows-msvc]
+linker = "target/windbot-cross-tools/windbot-cross-linker"
+rustflags = ["-C","target-feature=+crt-static","-C","link-arg=--target=aarch64-windows-gnu"]
+
+[env]
+WINDBOT_CROSS_HOST = "linux"
+WINDBOT_CROSS_OS = "windows"
+WINDBOT_CROSS_TOOLS_DIR = { value = "target/windbot-cross-tools", relative = true }
+CC_x86_64_pc_windows_msvc = "zig cc"
+CXX_x86_64_pc_windows_msvc = "zig c++"
+CFLAGS_x86_64_pc_windows_msvc = "--target=x86_64-windows-gnu -fno-sanitize=undefined"
+CXXFLAGS_x86_64_pc_windows_msvc = "--target=x86_64-windows-gnu -fno-sanitize=undefined"
+AR_x86_64_pc_windows_msvc = "llvm-lib"
+CC_aarch64_pc_windows_msvc = "zig cc"
+CXX_aarch64_pc_windows_msvc = "zig c++"
+CFLAGS_aarch64_pc_windows_msvc = "--target=aarch64-windows-gnu -fno-sanitize=undefined"
+CXXFLAGS_aarch64_pc_windows_msvc = "--target=aarch64-windows-gnu -fno-sanitize=undefined"
+AR_aarch64_pc_windows_msvc = "llvm-lib"

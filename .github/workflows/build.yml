@@ -234,7 +234,7 @@ jobs:
           rustup target add "$target"
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/artifacts/cargo"
           mkdir -p artifacts
-          cargo build --release --target "$target" --bin winbot 2>&1 | tee artifacts/macos-build.log
+          cargo --config .cargo/config.linux-to-macos.toml build --release --target "$target" --bin winbot 2>&1 | tee artifacts/macos-build.log
           native=$(printf '%s\n' artifacts/cargo/"$target"/release/build/windbot-rs/*/out/native-built | head -n 1)
           test -f "$native/WindBot.a"
           mkdir -p artifacts/native/osx-${{ matrix.arch }} artifacts/executable artifacts/packages

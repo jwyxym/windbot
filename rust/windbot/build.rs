@@ -1,5 +1,6 @@
 mod macos_cross;
 mod bootstrap;
+mod elf_cross;
 
 use std::{
 	env,
@@ -24,6 +25,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 	println!("cargo:rerun-if-env-changed=SDKROOT");
 	println!("cargo:rerun-if-env-changed=AR");
 	println!("cargo:rerun-if-env-changed=TARGET_AR");
+	println!("cargo:rerun-if-env-changed=WINDBOT_CROSS_HOST");
+	println!("cargo:rerun-if-env-changed=WINDBOT_CROSS_OS");
 	if env::var_os("CARGO_FEATURE_LINK_NATIVE").is_none() {
 		return Ok(());
 	}
@@ -53,14 +56,28 @@ fn main() -> Result<(), Box<dyn Error>> {
 		return Err("WindBot Windows archives require the static CRT. Set RUSTFLAGS=-C target-feature=+crt-static for the final application and its dependencies.".into());
 	}
 	let host: String = env::var("HOST")?;
-	let macos_cross: bool = rid.starts_with("osx-") && host.contains("-linux-");
+	let target_os: &str = if windows { "windows" } else if rid.starts_with("osx-") { "macos" }
+		else if rid.starts_with("linux-") && !rid.starts_with("linux-bionic-") { "linux" } else { "other" };
+	let host_os: &str = if host.contains("-windows-") { "windows" } else if host.contains("-apple-darwin") { "macos" }
+		else if host.contains("-linux-") { "linux" } else { "other" };
+	let desktop_cross: bool = target_os != "other" && target_os != host_os;
+	if desktop_cross && env::var_os("WINDBOT_CROSS_TOOLS_DIR").is_none() {
+		return Err(format!("Cross compiling {host_os} to {target_os} requires --config .cargo/config.{host_os}-to-{target_os}.toml").into());
+	}
+	if let Ok(config_host) = env::var("WINDBOT_CROSS_HOST") {
+		if config_host != host_os { return Err(format!("The selected cross config requires {config_host}, but HOST is {host}").into()); }
+	}
+	if let Ok(config_target) = env::var("WINDBOT_CROSS_OS") {
+		if config_target != target_os { return Err(format!("The selected cross config targets {config_target}, but TARGET is {target}").into()); }
+	}
+	let macos_cross: bool = target_os == "macos" && desktop_cross;
 	if apple && !host.contains("-apple-") && !macos_cross {
-		return Err("Apple targets require macOS; macOS desktop targets also support Linux with windbot-cross-linker.".into());
+		return Err("iOS targets require macOS; desktop macOS targets support Linux and Windows with the matching cross config.".into());
 	}
 
 	let output: PathBuf = PathBuf::from(env::var_os("OUT_DIR").ok_or("Missing OUT_DIR")?);
 	let package: PathBuf = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or("Missing CARGO_MANIFEST_DIR")?);
-	if macos_cross {
+	if desktop_cross || (target_os == "macos" && env::var_os("WINDBOT_CROSS_TOOLS_DIR").is_some()) {
 		bootstrap::prepare(&package, &output, &host)?;
 	}
 	let native_override: Option<OsString> = env::var_os("WINDBOT_NATIVE_DIR");
@@ -90,6 +107,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 		macos_cross::prepare(&package, &output, &native, rid, &host)?;
 		return Ok(());
 	}
+	let native: PathBuf = if desktop_cross && target_os == "linux" {
+		elf_cross::prepare(&native, &output, watch_native_inputs)?
+	} else { native };
 	let rid_path: PathBuf = native.join("native-rid.txt");
 	if watch_native_inputs {
 		println!("cargo:rerun-if-changed={}", rid_path.display());
@@ -233,10 +253,13 @@ fn build_from_source(package: &Path, output: &Path, rid: &str, host: &str) -> Re
 		.args(["-c", "Release", "-r", rid, "-p:NativeLib=Static"])
 		.arg("--artifacts-path").arg(output.join("dotnet"))
 		.arg("-o").arg(&publish);
-	if rid.starts_with("osx-") && host.contains("-linux-") {
-		command.args(["-p:WindBotMacCross=true", "-p:StripSymbols=false"]);
+	let desktop_cross: bool = (rid.starts_with("osx-") && !host.contains("-apple-darwin"))
+		|| (rid.starts_with("win-") && !host.contains("-windows-"))
+		|| (rid.starts_with("linux-") && !rid.starts_with("linux-bionic-") && !host.contains("-linux-"));
+	if desktop_cross {
+		command.args(["-p:WindBotCross=true", "-p:StripSymbols=false"]);
 		if env::var_os("WINDBOT_CPP_LIB_CREATOR").is_none() {
-			command.arg("-p:CppLibCreator=llvm-ar");
+			command.arg(if rid.starts_with("win-") { "-p:CppLibCreator=llvm-lib" } else { "-p:CppLibCreator=llvm-ar" });
 		}
 	}
 	if rid.starts_with("linux-bionic-") {
@@ -284,6 +307,15 @@ fn build_from_source(package: &Path, output: &Path, rid: &str, host: &str) -> Re
 	if fs::read_to_string(&fingerprint_path).ok().as_deref() == Some(fingerprint.as_str())
 		&& native_outputs_exist(&publish, rid)
 	{
+		if desktop_cross {
+			// Cargo's native output cache can be restored without the NuGet cache.
+			// Final Apple/Windows links still need AotAnywhere's tasks and stubs.
+			let mut restore: Command = Command::new(command.get_program());
+			restore.current_dir(package).arg("restore").arg(package.join("WindBot.csproj"))
+				.args(["-r", rid, "-p:NativeLib=Static", "-p:WindBotCross=true"])
+				.arg("--artifacts-path").arg(output.join("dotnet"));
+			run(&mut restore)?;
+		}
 		eprintln!("Reusing cached WindBot NativeAOT output for {rid}; source inputs and compiler settings are unchanged.");
 		return Ok(publish);
 	}
