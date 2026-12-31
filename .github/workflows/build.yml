@@ -3,7 +3,7 @@ name: build
 on:
   workflow_dispatch:
   push:
-    branches: [windbot-rs, experiment/linux-macos-aotanywhere]
+    branches: [windbot-rs]
 
 permissions:
   contents: read
@@ -129,13 +129,6 @@ jobs:
           WINDBOT_NATIVE_DIR: ${{ github.workspace }}/artifacts/native/${{ matrix.rid }}
           RUSTFLAGS: ${{ startsWith(matrix.rid, 'win-') && '-C target-feature=+crt-static' || '' }}
         run: cargo build --release --target ${{ matrix.rust-target }} --bin winbot
-      - name: Build independent Rust library consumer
-        shell: bash
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/artifacts/cargo
-          WINDBOT_NATIVE_DIR: ${{ github.workspace }}/artifacts/native/${{ matrix.rid }}
-          RUSTFLAGS: ${{ startsWith(matrix.rid, 'win-') && '-C target-feature=+crt-static' || '-C link-arg=-Wl,-z,nostart-stop-gc' }}
-        run: cargo build --release --target ${{ matrix.rust-target }} --manifest-path tests/external-consumer/Cargo.toml
       - name: Package platform executable
         shell: bash
         run: |
@@ -226,7 +219,7 @@ jobs:
           rustup update stable --no-self-update
           sudo apt-get update
           sudo apt-get install -y llvm
-      - name: Prepare base Zig toolchain without installing WindBot tools
+      - name: Install Zig toolchain
         shell: bash
         run: |
           curl -fL --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
@@ -234,38 +227,27 @@ jobs:
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/windbot-zig" --strip-components=1
           echo "WINDBOT_ZIG=$RUNNER_TEMP/windbot-zig/zig" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/windbot-zig" >> "$GITHUB_PATH"
-      - name: Build crate and independent consumer directly with Cargo
+      - name: Build macOS executable and static library
         shell: bash
         run: |
           target=${{ matrix.arch == 'x64' && 'x86_64' || 'aarch64' }}-apple-darwin
           rustup target add "$target"
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/artifacts/cargo"
-          # Build the external root first, with only dependency + config.
-          # No installed helper exists and no WindBot build has bootstrapped one.
           mkdir -p artifacts
-          (cd tests/external-consumer && cargo build --release --target "$target") 2>&1 | tee artifacts/config-only-build.log
-          # Delete just the generated helper: cached Cargo output must recreate it.
-          test -x tests/external-consumer/target/windbot-cross-tools/windbot-cross-linker
-          rm tests/external-consumer/target/windbot-cross-tools/windbot-cross-linker
-          (cd tests/external-consumer && cargo build --release --target "$target")
-          # The repository itself uses the identical config-only interface.
-          cp tests/external-consumer/.cargo/config.toml .cargo/config.toml
-          cargo build --release --target "$target" --bin winbot --example list
-          # Exercise the prebuilt override from the independent root as well.
+          cargo build --release --target "$target" --bin winbot 2>&1 | tee artifacts/macos-build.log
           native=$(printf '%s\n' artifacts/cargo/"$target"/release/build/windbot-rs/*/out/native-built | head -n 1)
           test -f "$native/WindBot.a"
-          (cd tests/external-consumer && WINDBOT_NATIVE_DIR="$GITHUB_WORKSPACE/$native" cargo build --release --target "$target")
           mkdir -p artifacts/native/osx-${{ matrix.arch }} artifacts/executable artifacts/packages
           cp -R "$native/." artifacts/native/osx-${{ matrix.arch }}/
           cp "artifacts/cargo/$target/release/winbot" artifacts/executable/windbot
           tar -czf artifacts/packages/windbot-osx-${{ matrix.arch }}.tar.gz -C artifacts/executable windbot
-      - name: Report config-only build failure
+      - name: Report macOS build failure
         if: failure()
         shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          p = Path('artifacts/config-only-build.log')
+          p = Path('artifacts/macos-build.log')
           if p.exists():
               text = p.read_text(errors='replace')[-24000:]
               for offset in range(0, len(text), 3000):

@@ -134,7 +134,7 @@ No Python build script is required. `build.rs` automatically compiles the C# eng
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ```
 
-Configure the final application's `.cargo/config.toml`:
+This repository includes the Linux-to-macOS toolchain settings in `.cargo/config.toml`. External applications must add the following settings to their own `.cargo/config.toml`. These macOS target settings select the Linux cross toolchain; when building on macOS itself, override the linker, C compiler, C flags and archiver with the native Apple toolchain.
 
 ```toml
 [target.aarch64-apple-darwin]
@@ -165,12 +165,12 @@ External projects use the same toolchain configuration and an ordinary dependenc
 
 ```toml
 [dependencies]
-windbot-rs = { git = "https://github.com/jwyxym/windbot", branch = "experiment/linux-macos-aotanywhere", default-features = false, features = ["link-native"] }
+windbot-rs = { git = "https://github.com/jwyxym/windbot", branch = "windbot-rs", default-features = false, features = ["link-native"] }
 ```
 
-Cargo configuration belongs to the final application, not a library dependency. Invoke Cargo from that config's project/workspace root so it is discovered. `tests/external-consumer` contains a complete independent example. With this explicit opt-in, `build.rs` uses the active host Rust compiler to build the bundled std-only linker into `target/windbot-cross-tools`; it does not invoke Cargo recursively or install anything globally. The tools directory setting and linker path must point to the same location. Cargo resolves these config-relative paths from the project root; a custom Cargo `--target-dir` does not change the explicitly configured tools location.
+Cargo configuration belongs to the final application, not a library dependency. Invoke Cargo from that config's project/workspace root so it is discovered. With this explicit opt-in, `build.rs` uses the active host Rust compiler to build the bundled std-only linker into `target/windbot-cross-tools`; it does not invoke Cargo recursively or install anything globally. The tools directory setting and linker path must point to the same location. Cargo resolves these config-relative paths from the project root; a custom Cargo `--target-dir` does not change the explicitly configured tools location.
 
-The generated linker is needed only at final target linking, after WindBot's build script. C dependencies compile independently through `zig cc` with target-specific CFLAGS, avoiding dependency build-order races. Projects with unrelated target binaries/shared libraries linked before WindBot may require a separately prepared linker; this bootstrap interface covers the application dependency graph demonstrated by the independent consumer. The helper is cached with a source/compiler fingerprint, safely published under a directory lock, and recreated when deleted. A crashed bootstrap can leave a lock directory; after ensuring no build is running, remove the lock named in its error. Existing unowned executables are not overwritten. The explicitly selected tools directory is the only generated location outside Cargo's OUT_DIR.
+The generated linker is needed only at final target linking, after WindBot's build script. C dependencies compile independently through `zig cc` with target-specific CFLAGS, avoiding dependency build-order races. Projects with unrelated target binaries/shared libraries linked before WindBot may require a separately prepared linker; the automatic bootstrap requires WindBot to be built before any target that uses its linker. The helper is cached with a source/compiler fingerprint, safely published under a directory lock, and recreated when deleted. A crashed bootstrap can leave a lock directory; after ensuring no build is running, remove the lock named in its error. Existing unowned executables are not overwritten. The explicitly selected tools directory is the only generated location outside Cargo's OUT_DIR.
 
 Zig must be on PATH for `CC="zig cc"`; `WINDBOT_ZIG` alone does not configure C dependencies. The existing optional `cargo install --path tools/windbot-cross` interface remains available for users who prefer a preinstalled linker, but is not needed for the config above.
 
@@ -178,7 +178,7 @@ The native build lives under Cargo's `OUT_DIR`. A transitive native marker libra
 
 `WINDBOT_NATIVE_DIR` and `WINDBOT_NATIVE_ARCHIVE` can select matching original NativeAOT artifacts. Cross linking still requires the pinned Zig and AotAnywhere task/sysroot packages; source builds restore these automatically. For a clean prebuilt-only machine, first restore `WindBot.csproj` with `-p:WindBotMacCross=true -r osx-arm64` (or `osx-x64`), without compiling C#. Set `NUGET_PACKAGES` consistently if relocating that cache. Apple stubs cover .NET's system imports; `AOTANYWHERE_APPLE_SYSROOT` can select a compatible legally obtained full SDK for additional dependencies. iOS still requires the original macOS toolchain path.
 
-Outputs target macOS 13.0+. Developer ID signing and notarization are not performed. CI compiles both macOS architectures and the independent consumer on Linux only, then packages the executable and original NativeAOT static library/dependencies using the existing release naming.
+Outputs target macOS 13.0+. Developer ID signing and notarization are not performed. CI compiles both macOS architectures on Linux, then packages the executable and original NativeAOT static library/dependencies using the existing release naming.
 
 Maintain the AOT-safe registry in `Game/AI/DecksManager.Registry.cs` alongside the deck attributes. See `AGENTS.md` for AI development guidance.
 
