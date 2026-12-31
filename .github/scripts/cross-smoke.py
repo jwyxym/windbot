@@ -56,6 +56,7 @@ def main():
       connection.executemany("INSERT INTO texts VALUES (" + ",".join("?" for _ in range(19)) + ")",
                              ([code, f"Smoke card {code}", "Synthetic runtime check"] + [""] * 16
                               for code in range(1, 8193)))
+    connection.close()
     with socket.socket() as probe:
       probe.bind(("127.0.0.1", 0))
       port = probe.getsockname()[1]

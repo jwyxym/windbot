@@ -1,5 +1,6 @@
 mod macos_cross;
 mod bootstrap;
+mod elf_cross;
 
 use std::{
 	env,
@@ -106,6 +107,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 		macos_cross::prepare(&package, &output, &native, rid, &host)?;
 		return Ok(());
 	}
+	let native: PathBuf = if desktop_cross && target_os == "linux" {
+		elf_cross::prepare(&native, &output, watch_native_inputs)?
+	} else { native };
 	let rid_path: PathBuf = native.join("native-rid.txt");
 	if watch_native_inputs {
 		println!("cargo:rerun-if-changed={}", rid_path.display());

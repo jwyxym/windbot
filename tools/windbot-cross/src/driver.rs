@@ -61,9 +61,6 @@ fn linux() -> Result<()> {
 	let mut command: Command = Command::new(checked_zig()?);
 	command.args(["cc", "-fno-sanitize=undefined"]);
 	for argument in &args {
-		// NativeAOT's GC archive already carries LLVM libunwind. Asking Zig for
-		// gcc_s/unwind would add a second copy of the same implementation.
-		if argument == "-lgcc_s" || argument == "-lunwind" { continue; }
 		// Rust passes whole-archive inputs as linker options. Zig's cc driver
 		// accepts these archives as ordinary inputs, including Windows paths.
 		if let Some(path) = argument.to_str().and_then(|argument: &str| argument.strip_prefix("-Wl,")) {
