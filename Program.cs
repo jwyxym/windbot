@@ -8,6 +8,7 @@ namespace WindBot
 {
     internal static class Program
     {
+        private static int _randomSeed = Environment.TickCount;
         [ThreadStatic]
         private static Random _seededRandom;
         internal static Random Rand => _seededRandom ?? Random.Shared;
@@ -19,7 +20,7 @@ namespace WindBot
             // All errors should be caught instead of causing the program to crash.
             try
             {
-                _seededRandom = new Random(info.Seed != 0 ? info.Seed : System.Security.Cryptography.RandomNumberGenerator.GetInt32(int.MaxValue));
+                _seededRandom = new Random(info.Seed != 0 ? info.Seed : Interlocked.Increment(ref _randomSeed));
                 client = new GameClient(info);
                 Logger.SetContext(client.GetLogContext);
                 client.Start();
