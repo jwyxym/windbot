@@ -61,6 +61,9 @@ fn linux() -> Result<()> {
 	let mut command: Command = Command::new(checked_zig()?);
 	command.args(["cc", "-fno-sanitize=undefined"]);
 	for argument in &args {
+		// NativeAOT's GC archive already carries LLVM libunwind. Asking Zig for
+		// gcc_s/unwind would add a second copy of the same implementation.
+		if argument == "-lgcc_s" || argument == "-lunwind" { continue; }
 		// Rust passes whole-archive inputs as linker options. Zig's cc driver
 		// accepts these archives as ordinary inputs, including Windows paths.
 		if let Some(path) = argument.to_str().and_then(|argument: &str| argument.strip_prefix("-Wl,")) {
@@ -224,6 +227,28 @@ fn windows() -> Result<()> {
 	let glue: PathBuf = aot.join("aotanywhere-msvc-glue.c");
 	if !tasks.is_file() || !glue.is_file() { return Err("Restore StuDev.AotAnywhere 1.2.1 for the Windows RID before cross linking".into()); }
 	let zig: PathBuf = checked_zig()?;
+	let metadata_source: PathBuf = scratch.0.join("rust-type-info.cpp");
+	let metadata_object: PathBuf = scratch.0.join("rust-type-info.obj");
+	// Rust's MSVC exception descriptors reference the native type_info vtable.
+	// Emit it with the Microsoft C++ ABI, without depending on SDK headers or
+	// replacing exception handling. Allocation/deallocation comes from the
+	// MSVC operators supplied by AotAnywhere's CRT glue.
+	fs::write(&metadata_source, r#"class type_info {
+public:
+    virtual ~type_info() noexcept;
+private:
+    void* cached_name = nullptr;
+    char decorated_name[1] = {};
+};
+type_info::~type_info() noexcept {}
+extern "C" type_info* windbot_type_info_anchor() { return new type_info; }
+"#).map_err(|error: io::Error| error.to_string())?;
+	let metadata_target: &str = if target.starts_with("x86_64-") { "--target=x86_64-windows-msvc" }
+		else { "--target=aarch64-windows-msvc" };
+	execute(Command::new(&zig).args(["c++", metadata_target, "-std=c++11", "-nostdinc", "-nostdinc++",
+		"-fno-rtti", "-fno-exceptions", "-fno-stack-protector", "-fno-sanitize=undefined", "-c"])
+		.arg(&metadata_source).arg("-o").arg(&metadata_object))?;
+	inputs.push(metadata_object.to_str().ok_or("Windows cross inputs must be UTF-8")?.into());
 	let mut project: String = format!("<Project><UsingTask TaskName=\"AotAnywhere.Tasks.AotAnywhereWindowsLink\" AssemblyFile=\"{}\"/><ItemGroup>", xml(&msbuild(&tasks.to_string_lossy())));
 	for input in &inputs {
 		// Task items are response-file lines, so keep each argument quoted and

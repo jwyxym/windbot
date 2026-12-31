@@ -110,12 +110,10 @@ pub fn prepare(package: &Path, output: &Path, native: &Path, rid: &str, host: &s
     }
     config.push_str(&format!("rid={rid}\n"));
     fs::write(stage.join("windbot-cross.conf"), config)?;
-    let marker = stage.join("libwindbot_cross_marker.a");
-    // An existing valid marker stays empty; reject stale or foreign contents.
-    if marker.exists() && fs::read(&marker)? != b"!<arch>\n" {
-        return Err(format!("Expected an empty cross marker archive: {}", marker.display()).into());
-    }
-    run(Command::new(&ar).arg("crs").arg(&marker))?;
+    let marker: PathBuf = stage.join("libwindbot_cross_marker.a");
+    // Use a deterministic empty archive. Windows llvm-ar may otherwise add an
+    // empty symbol table, which must not make a cached staging directory fail.
+    fs::write(&marker, b"!<arch>\n")?;
     for input in [&tasks, &zig, &dotnet, &ar, &bridge_source, &iconv_source, &end, &pad, &sysroot] {
         watch(input)?;
     }

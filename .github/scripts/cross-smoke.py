@@ -27,6 +27,15 @@ def main():
   assert isinstance(bots, list) and bots, "No registered bots"
   assert all(isinstance(bot, list) and len(bot) == 5 for bot in bots)
   print(f"NativeAOT initialized, {len(bots)} bot registrations returned")
+  abi = directory / ("abi-smoke" + suffix)
+  if os.name != "nt":
+    abi.chmod(0o755)
+  result = subprocess.run([str(abi)], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=60)
+  if result.returncode:
+    raise RuntimeError(f"ABI probe exited {result.returncode}\n{result.stdout}\n{result.stderr}")
+  assert json.loads(result.stdout) == bots
+  print("Rust panic unwinding and NativeAOT coexistence passed")
 
   invalid = subprocess.run([str(executable), "ServerMode=invalid"],
                            capture_output=True, text=True, encoding="utf-8",
@@ -42,9 +51,11 @@ def main():
                          "race INTEGER, attribute INTEGER, category INTEGER)")
       strings = ", ".join(f"str{i} TEXT" for i in range(1, 17))
       connection.execute(f"CREATE TABLE texts (id INTEGER PRIMARY KEY, name TEXT, desc TEXT, {strings})")
-      connection.execute("INSERT INTO datas VALUES (1, 3, 0, 0, 17, 1000, 1000, 4, 1, 1, 0)")
-      connection.execute("INSERT INTO texts VALUES (" + ",".join("?" for _ in range(19)) + ")",
-                         [1, "Smoke card", "Synthetic runtime check"] + [""] * 16)
+      connection.executemany("INSERT INTO datas VALUES (?, 3, 0, 0, 17, 1000, 1000, 4, 1, 1, 0)",
+                             ((code,) for code in range(1, 8193)))
+      connection.executemany("INSERT INTO texts VALUES (" + ",".join("?" for _ in range(19)) + ")",
+                             ([code, f"Smoke card {code}", "Synthetic runtime check"] + [""] * 16
+                              for code in range(1, 8193)))
     with socket.socket() as probe:
       probe.bind(("127.0.0.1", 0))
       port = probe.getsockname()[1]
