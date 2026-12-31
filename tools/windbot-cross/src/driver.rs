@@ -16,7 +16,7 @@ pub fn run() -> Result<()> {
 	if let Some(zig) = env::var_os("WINDBOT_ZIG_FORWARD_TO") {
 		let mut args: Vec<OsString> = env::args_os().skip(1).collect();
 		if args.first().is_some_and(|argument: &OsString| argument == "cc") {
-			args.insert(1, OsString::from("-fno-compiler-rt"));
+			args.insert(1, OsString::from("-rtlib=none"));
 		}
 		return execute(Command::new(zig).args(args));
 	}
