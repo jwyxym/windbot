@@ -13,6 +13,13 @@ type Result<T> = std::result::Result<T, String>;
 static NEXT_LINK: AtomicU64 = AtomicU64::new(0);
 
 pub fn run() -> Result<()> {
+	if let Some(zig) = env::var_os("WINDBOT_ZIG_FORWARD_TO") {
+		let mut args: Vec<OsString> = env::args_os().skip(1).collect();
+		if args.first().is_some_and(|argument: &OsString| argument == "cc") {
+			args.insert(1, OsString::from("-fno-compiler-rt"));
+		}
+		return execute(Command::new(zig).args(args));
+	}
 	if let Ok(host) = env::var("WINDBOT_CROSS_HOST") {
 		if host != env::consts::OS {
 			return Err(format!("This cross configuration requires a {host} host, got {}", env::consts::OS));
@@ -61,6 +68,11 @@ fn linux() -> Result<()> {
 	let mut command: Command = Command::new(checked_zig()?);
 	command.args(["cc", "-fno-sanitize=undefined"]);
 	for argument in &args {
+		// Rust passes whole-archive inputs as linker options. Zig's cc driver
+		// accepts these archives as ordinary inputs, including Windows paths.
+		if let Some(path) = argument.to_str().and_then(|argument: &str| argument.strip_prefix("-Wl,")) {
+			if Path::new(path).is_file() { command.arg(path); continue; }
+		}
 		if argument != "-pie" && argument != "-Wl,-pie" && argument != "-Wl,-e0x0" && argument != "-Wl,-e,0x0" {
 			command.arg(argument);
 		}
@@ -191,6 +203,12 @@ fn windows() -> Result<()> {
 	let glue: PathBuf = aot.join("aotanywhere-msvc-glue.c");
 	if !tasks.is_file() || !glue.is_file() { return Err("Restore StuDev.AotAnywhere 1.2.1 for the Windows RID before cross linking".into()); }
 	let zig: PathBuf = checked_zig()?;
+	// Rust already supplies compiler_builtins. AotAnywhere's task owns the
+	// Windows CRT glue and optimization passes; this copy of the same Rust
+	// driver forwards its Zig commands without adding a second compiler_rt.
+	let zig_driver: PathBuf = scratch.0.join("windbot-zig");
+	fs::copy(env::current_exe().map_err(|error: io::Error| error.to_string())?, &zig_driver)
+		.map_err(|error: io::Error| error.to_string())?;
 	let mut project: String = format!("<Project><UsingTask TaskName=\"AotAnywhere.Tasks.AotAnywhereWindowsLink\" AssemblyFile=\"{}\"/><ItemGroup>", xml(&msbuild(&tasks.to_string_lossy())));
 	for input in &inputs {
 		// Task items are response-file lines, so keep each argument quoted and
@@ -201,9 +219,10 @@ fn windows() -> Result<()> {
 		project.push_str(&format!("<LinkArgument Include=\"{}\"/>", xml(&escaped)));
 	}
 	project.push_str(&format!("</ItemGroup><Target Name=\"Link\"><AotAnywhereWindowsLink MsvcArgs=\"@(LinkArgument)\" ZigExe=\"{}\" SupportDir=\"{}\" GlueSource=\"{}\"/></Target></Project>",
-		xml(&msbuild(&zig.to_string_lossy())), xml(&msbuild(&scratch.0.to_string_lossy())), xml(&msbuild(&glue.to_string_lossy()))));
+		xml(&msbuild(&zig_driver.to_string_lossy())), xml(&msbuild(&scratch.0.to_string_lossy())), xml(&msbuild(&glue.to_string_lossy()))));
 	let project_path: PathBuf = scratch.0.join("windows-link.proj");
 	fs::write(&project_path, project).map_err(|error: io::Error| error.to_string())?;
 	let dotnet: OsString = env::var_os("WINDBOT_DOTNET").unwrap_or_else(|| "dotnet".into());
-	execute(Command::new(dotnet).arg("msbuild").arg(&project_path).args(["-nologo", "-t:Link"]))
+	execute(Command::new(dotnet).arg("msbuild").arg(&project_path).args(["-nologo", "-t:Link"])
+		.env("WINDBOT_ZIG_FORWARD_TO", zig))
 }
